@@ -42,13 +42,15 @@ function createStore(prefix) {
   return store;
 }
 
+const IS_PRODUCTION = process.env.NODE_ENV === 'production';
+
 /**
  * Strict rate limiter for sensitive authentication endpoints (login, register).
- * Max 15 attempts per 15 minutes per IP across all cluster workers.
+ * Max 15 attempts per 15 minutes per IP in production (100 in dev) across all cluster workers.
  */
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 15,
+  max: IS_PRODUCTION ? 15 : 100,
   standardHeaders: true,
   legacyHeaders: false,
   passOnStoreError: true,
@@ -57,7 +59,25 @@ const authLimiter = rateLimit({
     error: 'TooManyRequests',
     message: 'Too many authentication attempts from this IP. Please try again after 15 minutes.',
   },
-  skip: () => process.env.NODE_ENV === 'test',
+  skip: () => isTestContext(),
+});
+
+/**
+ * Dedicated rate limiter for refresh token rotation.
+ * Kept separate from login/register brute-force limits so active sessions never lock out legitimate users.
+ */
+const refreshLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: IS_PRODUCTION ? 60 : 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  passOnStoreError: true,
+  store: createStore('rl:refresh:'),
+  message: {
+    error: 'TooManyRequests',
+    message: 'Too many token refresh requests. Please slow down.',
+  },
+  skip: () => isTestContext(),
 });
 
 /**
@@ -75,10 +95,9 @@ const apiLimiter = rateLimit({
     error: 'TooManyRequests',
     message: 'Too many requests. Please slow down.',
   },
-  skip: () => process.env.NODE_ENV === 'test',
+  skip: () => isTestContext(),
 });
 
-const IS_PRODUCTION = process.env.NODE_ENV === 'production';
 const DAILY_SUMMARIZE_MAX =
   parseInt(process.env.SUMMARIZE_DAILY_LIMIT, 10) || (IS_PRODUCTION ? 25 : 200);
 const DAILY_TRANSCRIPT_MAX =
@@ -100,7 +119,7 @@ const summarizeLimiter = rateLimit({
     error: 'QuotaExceeded',
     message: `Daily summarization limit reached (${DAILY_SUMMARIZE_MAX} video summaries/day). Limit resets every 24 hours.`,
   },
-  skip: () => process.env.NODE_ENV === 'test',
+  skip: () => isTestContext(),
 });
 
 /**
@@ -119,11 +138,12 @@ const transcriptLimiter = rateLimit({
     error: 'QuotaExceeded',
     message: `Daily transcript limit reached (${DAILY_TRANSCRIPT_MAX} video transcripts/day). Limit resets every 24 hours.`,
   },
-  skip: () => process.env.NODE_ENV === 'test',
+  skip: () => isTestContext(),
 });
 
 module.exports = {
   authLimiter,
+  refreshLimiter,
   apiLimiter,
   summarizeLimiter,
   transcriptLimiter,

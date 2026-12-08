@@ -8,14 +8,14 @@ const { sourcesRoutes } = require('../modules/sources');
 const { transcriptRoutes } = require('../modules/transcripts');
 const { videosRoutes, videosController } = require('../modules/videos');
 const { preferencesRoutes, devicesRoutes } = require('../modules/notifications');
-const { authLimiter, apiLimiter } = require('../middlewares/rateLimiter');
+const { apiLimiter } = require('../middlewares/rateLimiter');
 const { authenticate } = require('../middlewares/auth.middleware');
 
 // Health check endpoint (/api/health)
 router.use('/', healthRoutes);
 
-// Sensitive Authentication endpoints with strict rate limiting (/api/auth/*)
-router.use('/auth', authLimiter, authRoutes);
+// Authentication endpoints (authRoutes applies strict authLimiter to login/register/refresh)
+router.use('/auth', authRoutes);
 
 // Space Filters Endpoint (/api/feed/filters?space=...)
 router.get('/feed/filters', apiLimiter, (req, res, next) => {

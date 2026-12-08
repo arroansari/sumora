@@ -1,11 +1,10 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useRef } from 'react';
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -14,6 +13,7 @@ import { useAuth } from '../../context/AuthContext';
 import { useAppTheme } from '../../context/ThemeContext';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { AuthStackParamList } from '../../types/navigation.types';
+import { normalizeEmail, validateEmail } from '../../utils/authValidation';
 import { createLoginStyles } from './LoginScreen.styles';
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Login'>;
@@ -23,27 +23,42 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
   const { colors } = useAppTheme();
   const styles = useMemo(() => createLoginStyles(colors), [colors]);
 
-  const [email, setEmail] = useState(__DEV__ ? 'realuser@sumora.app' : '');
-  const [password, setPassword] = useState(__DEV__ ? 'Password123!' : '');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const passwordInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
 
   const handleLogin = useCallback(async () => {
-    if (!email.trim() || !password.trim()) {
-      Alert.alert('Required Fields', 'Please enter both email and password.');
+    const emailErr = validateEmail(email);
+    if (emailErr) {
+      setErrorMessage(emailErr);
+      return;
+    }
+    if (!password) {
+      setErrorMessage('Password is required.');
       return;
     }
 
+    setErrorMessage(null);
     try {
-      await login({ email: email.trim(), password });
+      await login({ email: normalizeEmail(email), password });
     } catch (error: any) {
-      Alert.alert('Login Failed', error.message || 'Unable to sign in.');
+      setErrorMessage(error?.message || 'Unable to sign in. Please check your credentials.');
     }
   }, [email, password, login]);
+
+  const handleFillDemo = useCallback(() => {
+    setEmail('realuser@sumora.app');
+    setPassword('Password123!');
+    setErrorMessage(null);
+  }, []);
 
   return (
     <KeyboardAvoidingView
       style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.scrollContent}>
+      <ScrollView contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <View style={styles.brandMark}>
             <Text style={styles.brandMarkText}>S</Text>
@@ -65,22 +80,56 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
             placeholderTextColor={colors.textMuted}
             keyboardType="email-address"
             autoCapitalize="none"
+            autoCorrect={false}
+            autoComplete="email"
+            textContentType="emailAddress"
+            returnKeyType="next"
+            editable={!isLoading}
+            onSubmitEditing={() => passwordInputRef.current?.focus()}
             value={email}
-            onChangeText={setEmail}
+            onChangeText={(text) => {
+              setEmail(text);
+              if (errorMessage) setErrorMessage(null);
+            }}
           />
 
           <Text style={styles.inputLabel}>Password</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="••••••••"
-            placeholderTextColor={colors.textMuted}
-            secureTextEntry
-            value={password}
-            onChangeText={setPassword}
-          />
+          <View style={styles.passwordWrap}>
+            <TextInput
+              ref={passwordInputRef}
+              style={styles.passwordInput}
+              placeholder="••••••••"
+              placeholderTextColor={colors.textMuted}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+              autoComplete="password"
+              textContentType="password"
+              returnKeyType="done"
+              editable={!isLoading}
+              onSubmitEditing={handleLogin}
+              value={password}
+              onChangeText={(text) => {
+                setPassword(text);
+                if (errorMessage) setErrorMessage(null);
+              }}
+            />
+            <TouchableOpacity
+              onPress={() => setShowPassword((prev) => !prev)}
+              style={styles.togglePasswordBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Text style={styles.togglePasswordText}>{showPassword ? 'Hide' : 'Show'}</Text>
+            </TouchableOpacity>
+          </View>
+
+          {errorMessage ? (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>{errorMessage}</Text>
+            </View>
+          ) : null}
 
           <TouchableOpacity
-            style={styles.loginButton}
+            style={[styles.loginButton, isLoading && styles.loginButtonDisabled]}
             onPress={handleLogin}
             disabled={isLoading}>
             {isLoading ? (
@@ -90,9 +139,18 @@ export const LoginScreen: React.FC<Props> = ({ navigation }) => {
             )}
           </TouchableOpacity>
 
+          {__DEV__ && (
+            <TouchableOpacity
+              style={styles.devQuickFillBtn}
+              onPress={handleFillDemo}
+              disabled={isLoading}>
+              <Text style={styles.devQuickFillText}>Fill Dev Demo Credentials</Text>
+            </TouchableOpacity>
+          )}
+
           <View style={styles.footerRow}>
             <Text style={styles.footerText}>Don't have an account? </Text>
-            <TouchableOpacity onPress={() => navigation.navigate('Register')}>
+            <TouchableOpacity onPress={() => navigation.navigate('Register')} disabled={isLoading}>
               <Text style={styles.registerLink}>Create Account</Text>
             </TouchableOpacity>
           </View>
