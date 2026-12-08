@@ -137,7 +137,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (active) {
             setUser(freshUser);
             await saveStoredUser(freshUser);
-            registerCurrentDevice().catch(() => {});
+            registerCurrentDevice().catch(() => { });
           }
         } catch (err: any) {
           const status = err?.status;
@@ -180,7 +180,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const data = await authApi.login(credentials);
         await persistSession(data.user, data.accessToken || data.token, data.refreshToken || null);
-        registerCurrentDevice().catch(() => {});
+        registerCurrentDevice().catch(() => { });
       } finally {
         setIsLoading(false);
       }
@@ -194,7 +194,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         const data = await authApi.register(credentials);
         await persistSession(data.user, data.accessToken || data.token, data.refreshToken || null);
-        registerCurrentDevice().catch(() => {});
+        registerCurrentDevice().catch(() => { });
       } finally {
         setIsLoading(false);
       }
@@ -218,8 +218,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         getStoredRefreshToken(),
       ]);
       if (deviceToken) {
-        await notificationsApi.unregisterDevice(deviceToken).catch(() => {});
-        await AsyncStorage.removeItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => {});
+        await notificationsApi.unregisterDevice(deviceToken).catch(() => { });
+        await AsyncStorage.removeItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => { });
       }
       await authApi.logout({
         refreshToken: storedRefresh,
@@ -246,8 +246,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       const deviceToken = await AsyncStorage.getItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => null);
       if (deviceToken) {
-        await notificationsApi.unregisterDevice(deviceToken).catch(() => {});
-        await AsyncStorage.removeItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => {});
+        await notificationsApi.unregisterDevice(deviceToken).catch(() => { });
+        await AsyncStorage.removeItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => { });
       }
       await authApi.deleteAccount();
     } finally {
