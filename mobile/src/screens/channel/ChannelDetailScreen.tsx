@@ -27,7 +27,7 @@ import { createChannelDetailStyles } from './ChannelDetailScreen.styles';
 
 // ─── Constants & Types ────────────────────────────────────────────────────────
 
-const ACTIVE_TRACKED_KEY = 'sumora:active_tracked_channels_v2';
+const ACTIVE_TRACKED_KEY = 'sumora:active_channel_ids';
 const MAX_ACTIVE_TRACKING = 50;
 
 type Props = NativeStackScreenProps<RootStackParamList, 'ChannelDetail'>;
@@ -441,15 +441,17 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
   const [avatarUrl, setAvatarUrl] = useState<string | null>(thumbnailUrl || null);
   const [trackedSource, setTrackedSource] = useState<TrackedSource | null>(null);
-  const [isTrackingActive, setIsTrackingActive] = useState<boolean>(false);
+  const [isTrackingActive, setIsTrackingActive] = useState<boolean>(Boolean(trackedSince));
   const [activeCount, setActiveCount] = useState<number>(0);
+  const userToggledRef = useRef<boolean>(false);
+  const togglingRef = useRef<boolean>(false);
 
   const fetchChannelTrackingState = useCallback(() => {
     let isMounted = true;
     sourcesApi
       .list({ platform: 'youtube' })
       .then((sources) => {
-        if (!isMounted) return;
+        if (!isMounted || userToggledRef.current) return;
         const currentActive = sources.filter((s) => s.platform !== 'reddit' && s.isActive !== false).length;
         setActiveCount(currentActive);
         const found = sources.find((s) => s.sourceId === channelId || s.id === channelId);
@@ -490,6 +492,7 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   }, [channelId]);
 
   const handleToggleTracking = useCallback(async () => {
+    if (togglingRef.current) return;
     if (isTrackingActive) {
       if (!trackedSource) {
         setIsTrackingActive(false);
@@ -504,6 +507,9 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
             text: 'Pause Tracking',
             style: 'default',
             onPress: async () => {
+              if (togglingRef.current) return;
+              togglingRef.current = true;
+              userToggledRef.current = true;
               const prevActive = isTrackingActive;
               const prevCount = activeCount;
               setIsTrackingActive(false);
@@ -518,6 +524,8 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
                 setIsTrackingActive(prevActive);
                 setActiveCount(prevCount);
                 Alert.alert('Unable to Pause Tracking', err?.message || 'Please try again.');
+              } finally {
+                togglingRef.current = false;
               }
             },
           },
@@ -532,6 +540,8 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         return;
       }
 
+      togglingRef.current = true;
+      userToggledRef.current = true;
       const prevActive = isTrackingActive;
       const prevCount = activeCount;
       setIsTrackingActive(true);
@@ -553,6 +563,8 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         setIsTrackingActive(prevActive);
         setActiveCount(prevCount);
         Alert.alert('Unable to Enable Tracking', err?.message || 'Please try again.');
+      } finally {
+        togglingRef.current = false;
       }
     }
   }, [isTrackingActive, activeCount, channelName, channelId, trackedSource, syncActiveTrackedStorage]);
