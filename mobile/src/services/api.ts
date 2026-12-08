@@ -17,8 +17,52 @@ import {
 const PROD_API_URL = 'https://api.sumora.app/api';
 const DEV_HOST = Platform.OS === 'android' ? 'http://10.0.2.2:5001/api' : 'http://localhost:5001/api';
 const DEFAULT_HOST = __DEV__ ? DEV_HOST : PROD_API_URL;
+const DEFAULT_TIMEOUT_MS = 15000;
+const PROACTIVE_REFRESH_LEEWAY_MS = 30000;
+
+export interface AuthSessionResponse {
+  user: User;
+  token: string;
+  accessToken: string;
+  refreshToken: string;
+  expiresIn?: string;
+}
+
+export interface AuthTokensUpdate {
+  accessToken: string;
+  refreshToken: string;
+  user?: User;
+}
+
+export interface AuthHandlers {
+  onTokensRefreshed?: (tokens: AuthTokensUpdate) => void | Promise<void>;
+  onAuthFailure?: () => void | Promise<void>;
+}
+
+export interface RequestOptions extends RequestInit {
+  timeoutMs?: number;
+  skipAuthRefresh?: boolean;
+  skipAuthHeader?: boolean;
+  _retried?: boolean;
+}
+
+export class ApiError extends Error {
+  status?: number;
+  code?: string;
+
+  constructor(message: string, status?: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 let API_BASE_URL = DEFAULT_HOST;
 let authToken: string | null = null;
+let refreshToken: string | null = null;
+let refreshInFlight: Promise<string | null> | null = null;
+let authHandlers: AuthHandlers = {};
 
 export function setApiBaseUrl(url: string) {
   API_BASE_URL = url;
@@ -32,81 +76,296 @@ export function getAuthToken(): string | null {
   return authToken;
 }
 
-async function request<T>(
-  endpoint: string,
-  options: RequestInit & { timeoutMs?: number } = {}
-): Promise<T> {
-  const { timeoutMs = 15000, ...fetchOptions } = options;
-  const url = `${API_BASE_URL}${endpoint}`;
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(fetchOptions.headers as Record<string, string>),
-  };
+export function setRefreshToken(token: string | null) {
+  refreshToken = token;
+}
 
-  if (authToken) {
-    headers.Authorization = `Bearer ${authToken}`;
+export function getRefreshToken(): string | null {
+  return refreshToken;
+}
+
+export function setAuthTokens(tokens: { accessToken?: string | null; refreshToken?: string | null }) {
+  if ('accessToken' in tokens) {
+    authToken = tokens.accessToken ?? null;
+  }
+  if ('refreshToken' in tokens) {
+    refreshToken = tokens.refreshToken ?? null;
+  }
+}
+
+export function clearAuthTokens() {
+  authToken = null;
+  refreshToken = null;
+}
+
+export function configureAuthHandlers(handlers: AuthHandlers) {
+  authHandlers = handlers;
+}
+
+function decodeBase64Url(input: string): string | null {
+  try {
+    const normalized = input.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = normalized.length % 4;
+    const padded = pad ? normalized + '='.repeat(4 - pad) : normalized;
+    const maybeAtob = (globalThis as { atob?: (b64: string) => string }).atob;
+    if (typeof maybeAtob === 'function') {
+      return maybeAtob(padded);
+    }
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=';
+    let output = '';
+    for (let i = 0; i < padded.length; i += 4) {
+      const e1 = chars.indexOf(padded[i]);
+      const e2 = chars.indexOf(padded[i + 1]);
+      const e3 = chars.indexOf(padded[i + 2]);
+      const e4 = chars.indexOf(padded[i + 3]);
+      if (e1 < 0 || e2 < 0) return null;
+      output += String.fromCharCode((e1 << 2) | (e2 >> 4));
+      if (e3 >= 0 && padded[i + 2] !== '=') {
+        output += String.fromCharCode(((e2 & 15) << 4) | (e3 >> 2));
+      }
+      if (e4 >= 0 && padded[i + 3] !== '=') {
+        output += String.fromCharCode(((e3 & 3) << 6) | e4);
+      }
+    }
+    return output;
+  } catch {
+    return null;
+  }
+}
+
+function isTokenExpiringSoon(token: string, leewayMs = PROACTIVE_REFRESH_LEEWAY_MS): boolean {
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+  const decodedJson = decodeBase64Url(parts[1]);
+  if (!decodedJson) return false;
+  try {
+    const payload = JSON.parse(decodedJson);
+    if (typeof payload?.exp !== 'number') return false;
+    return payload.exp * 1000 <= Date.now() + leewayMs;
+  } catch {
+    return false;
+  }
+}
+
+async function parseResponseBody(response: Response): Promise<any> {
+  const contentType = response.headers.get('content-type') || '';
+  if (response.status !== 204 && contentType.includes('application/json')) {
+    return response.json().catch(() => null);
+  }
+  const rawText = await response.text().catch(() => '');
+  return rawText ? { message: rawText } : {};
+}
+
+async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  if (controller && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {}
+    }, timeoutMs);
   }
 
-  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller
-    ? setTimeout(() => {
-        try {
-          controller.abort();
-        } catch {}
-      }, timeoutMs)
-    : null;
-
   try {
-    const response = await fetch(url, {
-      ...fetchOptions,
-      headers,
-      ...(controller ? { signal: controller.signal } : {}),
+    return await fetch(url, {
+      ...options,
+      signal: options.signal ?? controller?.signal,
     });
-
-    let data: any = null;
-    const contentType = response.headers.get('content-type') || '';
-    if (response.status !== 204 && contentType.includes('application/json')) {
-      data = await response.json().catch(() => null);
-    } else {
-      const rawText = await response.text().catch(() => '');
-      data = rawText ? { message: rawText } : {};
-    }
-
-    if (!response.ok) {
-      throw new Error(data?.message || data?.error || `HTTP Error ${response.status}`);
-    }
-
-    return (data || {}) as T;
   } catch (error: any) {
-    const message =
-      error?.name === 'AbortError'
-        ? `Request timed out after ${Math.round(timeoutMs / 1000)}s`
-        : error?.message || 'Network request failed';
-    console.warn(`[API] Request failed for ${endpoint}:`, message);
-    throw new Error(message);
+    if (error?.name === 'AbortError') {
+      throw new ApiError(`Request timed out after ${Math.round(timeoutMs / 1000)}s`, 408, 'RequestTimeout');
+    }
+    throw error;
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
+/**
+ * Single-flight refresh token rotation shared across all concurrent API requests.
+ */
+export async function refreshSessionTokens(): Promise<string | null> {
+  if (!refreshToken) {
+    return null;
+  }
+  if (refreshInFlight) {
+    return refreshInFlight;
+  }
+
+  const activeRefreshToken = refreshToken;
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetchWithTimeout(
+        `${API_BASE_URL}/auth/refresh`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refreshToken: activeRefreshToken }),
+        },
+        DEFAULT_TIMEOUT_MS
+      );
+
+      const data = await parseResponseBody(response);
+
+      if (!response.ok) {
+        const message = data?.message || data?.error || `HTTP Error ${response.status}`;
+        if (response.status === 401 || response.status === 403) {
+          clearAuthTokens();
+          await Promise.resolve(authHandlers.onAuthFailure?.()).catch(() => {});
+        }
+        throw new ApiError(message, response.status, data?.error);
+      }
+
+      const nextAccess = data?.data?.accessToken || data?.data?.token || null;
+      const nextRefresh = data?.data?.refreshToken || activeRefreshToken;
+      const nextUser = data?.data?.user;
+
+      if (!nextAccess) {
+        throw new ApiError('Invalid refresh response from server', 500, 'InvalidRefreshPayload');
+      }
+
+      setAuthTokens({ accessToken: nextAccess, refreshToken: nextRefresh });
+      await Promise.resolve(
+        authHandlers.onTokensRefreshed?.({
+          accessToken: nextAccess,
+          refreshToken: nextRefresh,
+          user: nextUser,
+        })
+      ).catch(() => {});
+
+      return nextAccess;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
+async function request<T>(endpoint: string, options: RequestOptions = {}): Promise<T> {
+  const {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    skipAuthRefresh = false,
+    skipAuthHeader = false,
+    _retried = false,
+    headers: customHeaders,
+    ...fetchOptions
+  } = options;
+
+  // Proactive refresh before sending if access token is missing or near expiry
+  if (
+    !skipAuthRefresh &&
+    !skipAuthHeader &&
+    refreshToken &&
+    (!authToken || isTokenExpiringSoon(authToken))
+  ) {
+    await refreshSessionTokens();
+  }
+
+  const url = `${API_BASE_URL}${endpoint}`;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(customHeaders as Record<string, string>),
+  };
+
+  const tokenUsed = authToken;
+  if (!skipAuthHeader && tokenUsed) {
+    headers.Authorization = `Bearer ${tokenUsed}`;
+  }
+
+  try {
+    const response = await fetchWithTimeout(url, { ...fetchOptions, headers }, timeoutMs);
+
+    // Reactive 401 refresh + single transparent replay for every authenticated API call
+    if (response.status === 401 && !skipAuthRefresh && !skipAuthHeader && !_retried) {
+      if (authToken && tokenUsed && authToken !== tokenUsed) {
+        return request<T>(endpoint, { ...options, _retried: true });
+      }
+      if (refreshToken) {
+        await refreshSessionTokens();
+        return request<T>(endpoint, { ...options, _retried: true });
+      }
+      clearAuthTokens();
+      await Promise.resolve(authHandlers.onAuthFailure?.()).catch(() => {});
+    }
+
+    const data = await parseResponseBody(response);
+
+    if (!response.ok) {
+      throw new ApiError(
+        data?.message || data?.error || `HTTP Error ${response.status}`,
+        response.status,
+        data?.error
+      );
+    }
+
+    return (data || {}) as T;
+  } catch (error: any) {
+    const message = error?.message || 'Network request failed';
+    console.warn(`[API] Request failed for ${endpoint}:`, message);
+    throw error instanceof Error ? error : new Error(message);
+  }
+}
+
+function applyAuthSessionResponse(session: AuthSessionResponse): AuthSessionResponse {
+  const accessToken = session.accessToken || session.token;
+  setAuthTokens({
+    accessToken,
+    refreshToken: session.refreshToken ?? null,
+  });
+  return {
+    ...session,
+    token: accessToken,
+    accessToken,
+  };
+}
+
 // Authentication API
 export const authApi = {
-  login: async (credentials: { email: string; password: string }): Promise<{ user: User; token: string }> => {
-    const res = await request<{ data: { user: User; token: string } }>('/auth/login', {
+  login: async (credentials: { email: string; password: string }): Promise<AuthSessionResponse> => {
+    const res = await request<{ data: AuthSessionResponse }>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(credentials),
+      skipAuthRefresh: true,
+      skipAuthHeader: true,
     });
-    setAuthToken(res.data.token);
-    return res.data;
+    return applyAuthSessionResponse(res.data);
   },
 
-  register: async (credentials: { email: string; password: string }): Promise<{ user: User; token: string }> => {
-    const res = await request<{ data: { user: User; token: string } }>('/auth/register', {
+  register: async (credentials: { email: string; password: string }): Promise<AuthSessionResponse> => {
+    const res = await request<{ data: AuthSessionResponse }>('/auth/register', {
       method: 'POST',
       body: JSON.stringify(credentials),
+      skipAuthRefresh: true,
+      skipAuthHeader: true,
     });
-    setAuthToken(res.data.token);
-    return res.data;
+    return applyAuthSessionResponse(res.data);
+  },
+
+  changePassword: async (payload: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<AuthSessionResponse> => {
+    const res = await request<{ data: AuthSessionResponse }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    const normalized = applyAuthSessionResponse(res.data);
+    await authHandlers.onTokensRefreshed?.({
+      accessToken: normalized.accessToken,
+      refreshToken: normalized.refreshToken,
+      user: normalized.user,
+    });
+    return normalized;
+  },
+
+  refresh: async (overrideRefreshToken?: string): Promise<string | null> => {
+    if (overrideRefreshToken) {
+      setRefreshToken(overrideRefreshToken);
+    }
+    return refreshSessionTokens();
   },
 
   getMe: async (): Promise<User> => {
@@ -114,11 +373,19 @@ export const authApi = {
     return res.data;
   },
 
-  logout: async (): Promise<void> => {
+  logout: async (opts?: { refreshToken?: string | null; allDevices?: boolean }): Promise<void> => {
+    const tokenToRevoke = opts?.refreshToken ?? refreshToken;
     try {
-      await request('/auth/logout', { method: 'POST' });
+      await request('/auth/logout', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(tokenToRevoke ? { refreshToken: tokenToRevoke } : {}),
+          ...(opts?.allDevices ? { allDevices: true } : {}),
+        }),
+        skipAuthRefresh: true,
+      });
     } finally {
-      setAuthToken(null);
+      clearAuthTokens();
     }
   },
 
@@ -126,7 +393,7 @@ export const authApi = {
     try {
       return await request<{ message: string }>('/auth/account', { method: 'DELETE' });
     } finally {
-      setAuthToken(null);
+      clearAuthTokens();
     }
   },
 };
@@ -456,6 +723,3 @@ export const contentApi = {
     return res.data;
   },
 };
-
-
-

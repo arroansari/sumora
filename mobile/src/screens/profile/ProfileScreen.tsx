@@ -10,6 +10,11 @@ import {
   StatusBar,
   ImageBackground,
   StyleSheet,
+  Modal,
+  TextInput,
+  KeyboardAvoidingView,
+  Platform,
+  ActivityIndicator,
 } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -24,6 +29,7 @@ import { RootTabParamList } from '../../types/navigation.types';
 import { SpaceIcon } from '../../components/atoms/SpaceIcon';
 import { ThemeSwatchPicker } from '../../components/atoms/ThemeSwatchPicker';
 import { TextScaleSlider } from '../../components/atoms/TextScaleSlider';
+import { validateRegisterPassword } from '../../utils/authValidation';
 import { createProfileStyles } from './ProfileScreen.styles';
 
 const TRACKED_BOOKS_STORAGE_KEY = 'sumora:tracked_book_authors';
@@ -58,12 +64,20 @@ export const ProfileScreen: React.FC = () => {
     setTextScale,
     resetTextScale,
   } = useAppTheme();
-  const { user, isAuthenticated, logout, deleteAccount } = useAuth();
+  const { user, isAuthenticated, logout, logoutAllDevices, changePassword, deleteAccount } = useAuth();
   const { activeSpace, setActiveSpace } = usePlatform();
 
   const [isSlidingScale, setIsSlidingScale] = useState(false);
   const [isScrubbingTheme, setIsScrubbingTheme] = useState(false);
   const [isCompactSticky, setIsCompactSticky] = useState(false);
+  const [isPasswordModalVisible, setIsPasswordModalVisible] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState('');
+  const [isChangingPassword, setIsChangingPassword] = useState(false);
   const scrollY = useRef(new Animated.Value(0)).current;
   const [spaceCounts, setSpaceCounts] = useState<Record<SpaceType, number>>({
     YOUTUBE: 0,
@@ -168,6 +182,68 @@ export const ProfileScreen: React.FC = () => {
         },
       ]
     );
+  };
+
+  const handleLogoutAllDevices = () => {
+    Alert.alert(
+      'Sign Out All Devices',
+      'This will revoke active sessions on every device where you are signed in.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out Everywhere',
+          style: 'destructive',
+          onPress: () => {
+            logoutAllDevices();
+          },
+        },
+      ]
+    );
+  };
+
+  const resetPasswordModal = () => {
+    setIsPasswordModalVisible(false);
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setShowCurrentPassword(false);
+    setShowNewPassword(false);
+    setPasswordError('');
+    setIsChangingPassword(false);
+  };
+
+  const handleChangePasswordSubmit = async () => {
+    if (!currentPassword) {
+      setPasswordError('Please enter your current password.');
+      return;
+    }
+    const newPasswordErr = validateRegisterPassword(newPassword);
+    if (newPasswordErr) {
+      setPasswordError(newPasswordErr);
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordError('New passwords do not match.');
+      return;
+    }
+    if (currentPassword === newPassword) {
+      setPasswordError('New password must be different from your current password.');
+      return;
+    }
+
+    setPasswordError('');
+    setIsChangingPassword(true);
+    try {
+      await changePassword({ currentPassword, newPassword });
+      resetPasswordModal();
+      Alert.alert(
+        'Password Updated',
+        'Your password has been updated and all other sessions were signed out.'
+      );
+    } catch (err: any) {
+      setPasswordError(err?.message || 'Unable to change password. Please try again.');
+      setIsChangingPassword(false);
+    }
   };
 
   const handleOpenLink = (url: string) => {
@@ -509,7 +585,38 @@ export const ProfileScreen: React.FC = () => {
           <Text style={styles.groupLabel}>ACCOUNT</Text>
 
           <TouchableOpacity
-            style={[styles.settingCard, styles.settingCardOnly]}
+            style={[styles.settingCard, styles.settingCardFirst]}
+            onPress={() => {
+              setPasswordError('');
+              setIsPasswordModalVisible(true);
+            }}
+            activeOpacity={0.7}>
+            <View style={[styles.settingIcon, { backgroundColor: '#EEF2FF' }]}>
+              <Text style={styles.settingIconText}>🔑</Text>
+            </View>
+            <View style={styles.settingBody}>
+              <Text style={styles.settingTitle}>Change Password</Text>
+              <Text style={styles.settingDesc}>Update password and revoke older sessions</Text>
+            </View>
+            <Text style={styles.settingArrow}>›</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.settingCard}
+            onPress={handleLogoutAllDevices}
+            activeOpacity={0.7}>
+            <View style={[styles.settingIcon, { backgroundColor: '#FFF7ED' }]}>
+              <Text style={styles.settingIconText}>📱</Text>
+            </View>
+            <View style={styles.settingBody}>
+              <Text style={styles.settingTitle}>Sign Out All Devices</Text>
+              <Text style={styles.settingDesc}>Revoke active sessions everywhere</Text>
+            </View>
+            <Text style={styles.settingArrow}>›</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.settingCard, styles.settingCardLast]}
             onPress={logout}
             activeOpacity={0.7}>
             <View style={[styles.settingIcon, { backgroundColor: '#FEF2F2' }]}>
@@ -530,6 +637,104 @@ export const ProfileScreen: React.FC = () => {
 
         <View style={{ height: insets.bottom + 16 }} />
       </Animated.ScrollView>
+
+      <Modal
+        visible={isPasswordModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={resetPasswordModal}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>Change Password</Text>
+            <Text style={styles.modalSubtitle}>
+              Updating your password signs out all other active devices while keeping this session active.
+            </Text>
+
+            {passwordError ? (
+              <View style={styles.modalErrorBox}>
+                <Text style={styles.modalErrorText}>{passwordError}</Text>
+              </View>
+            ) : null}
+
+            <Text style={styles.modalFieldLabel}>Current Password</Text>
+            <View style={styles.modalPasswordWrap}>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Enter current password"
+                placeholderTextColor={colors.textMuted}
+                value={currentPassword}
+                onChangeText={setCurrentPassword}
+                secureTextEntry={!showCurrentPassword}
+                autoCapitalize="none"
+                textContentType="password"
+                editable={!isChangingPassword}
+              />
+              <TouchableOpacity
+                onPress={() => setShowCurrentPassword((prev) => !prev)}
+                disabled={isChangingPassword}>
+                <Text style={styles.modalToggleText}>{showCurrentPassword ? 'Hide' : 'Show'}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalFieldLabel}>New Password</Text>
+            <View style={styles.modalPasswordWrap}>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Min 8 chars, upper, lower & number"
+                placeholderTextColor={colors.textMuted}
+                value={newPassword}
+                onChangeText={setNewPassword}
+                secureTextEntry={!showNewPassword}
+                autoCapitalize="none"
+                textContentType="newPassword"
+                editable={!isChangingPassword}
+              />
+              <TouchableOpacity
+                onPress={() => setShowNewPassword((prev) => !prev)}
+                disabled={isChangingPassword}>
+                <Text style={styles.modalToggleText}>{showNewPassword ? 'Hide' : 'Show'}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.modalFieldLabel}>Confirm New Password</Text>
+            <View style={styles.modalPasswordWrap}>
+              <TextInput
+                style={styles.modalInput}
+                placeholder="Re-enter new password"
+                placeholderTextColor={colors.textMuted}
+                value={confirmNewPassword}
+                onChangeText={setConfirmNewPassword}
+                secureTextEntry={!showNewPassword}
+                autoCapitalize="none"
+                textContentType="newPassword"
+                editable={!isChangingPassword}
+              />
+            </View>
+
+            <View style={styles.modalActions}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={resetPasswordModal}
+                disabled={isChangingPassword}>
+                <Text style={styles.modalCancelText}>Cancel</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[styles.modalSaveBtn, isChangingPassword && { opacity: 0.7 }]}
+                onPress={handleChangePasswordSubmit}
+                disabled={isChangingPassword}>
+                {isChangingPassword ? (
+                  <ActivityIndicator size="small" color="#FFFFFF" />
+                ) : (
+                  <Text style={styles.modalSaveText}>Save Password</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </View>
   );
 };

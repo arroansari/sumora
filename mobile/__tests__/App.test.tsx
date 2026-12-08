@@ -11,12 +11,32 @@ jest.mock('../src/services/api', () => {
   return {
     ...actual,
     authApi: {
-      login: jest.fn(() => Promise.resolve({ user: { id: '1', email: 'test@example.com' }, token: 'mock' })),
-      register: jest.fn(() => Promise.resolve({ user: { id: '1', email: 'test@example.com' }, token: 'mock' })),
+      login: jest.fn(() =>
+        Promise.resolve({
+          user: { id: '1', email: 'test@example.com' },
+          token: 'mock',
+          accessToken: 'mock',
+          refreshToken: 'mock-r',
+        })
+      ),
+      register: jest.fn(() =>
+        Promise.resolve({
+          user: { id: '1', email: 'test@example.com' },
+          token: 'mock',
+          accessToken: 'mock',
+          refreshToken: 'mock-r',
+        })
+      ),
       getMe: jest.fn(() => Promise.resolve({ id: '1', email: 'test@example.com' })),
       logout: jest.fn(() => Promise.resolve()),
+      deleteAccount: jest.fn(() => Promise.resolve({ message: 'deleted' })),
     },
     notificationsApi: {
+      registerDevice: jest.fn(() => Promise.resolve()),
+      unregisterDevice: jest.fn(() => Promise.resolve()),
+    },
+    preferencesApi: {
+      get: jest.fn(() => Promise.resolve([])),
       registerDevice: jest.fn(() => Promise.resolve()),
       unregisterDevice: jest.fn(() => Promise.resolve()),
     },
