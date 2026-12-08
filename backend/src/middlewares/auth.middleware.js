@@ -81,9 +81,12 @@ async function optionalAuthenticate(req, res, next) {
     if (token) {
       try {
         const decoded = verifyToken(token);
-        const user = await findUserByIdCached(decoded.userId);
-        if (user) {
-          req.user = user;
+        const userId = decoded?.userId || decoded?.id || decoded?.sub;
+        if (userId) {
+          const user = await findUserByIdCached(userId);
+          if (user) {
+            req.user = user;
+          }
         }
       } catch (err) {
         // invalid optional token; continue unauthenticated

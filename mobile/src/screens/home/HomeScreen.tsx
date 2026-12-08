@@ -44,6 +44,8 @@ export const HomeScreen: React.FC<any> = ({ navigation }) => {
     // YouTube
     loading,
     refreshing,
+    loadingMoreVideos,
+    loadMoreVideos,
     activeTab,
     setActiveTab,
     selectedChannelId,
@@ -208,7 +210,9 @@ export const HomeScreen: React.FC<any> = ({ navigation }) => {
         isBookmarked={bookmarkedCinemaIds.has(item.externalId)}
         cardHeight={cardContainerHeight}
         onReadReview={handleReadReview}
-        onCopyTakeaways={(m) => Alert.alert('Consensus Copied', m.summary?.takeaways?.join('\n\n') || m.title)}
+        onCopyTakeaways={(m) =>
+          Share.share({ message: `${m.title}\n\n${m.summary?.takeaways?.join('\n\n') || m.title}` }).catch(() => {})
+        }
         onToggleBookmark={handleToggleCinemaBookmark}
         onShareMovie={(m) => Share.share({ message: `Check out "${m.title}" (${m.releaseYear}): ${m.url || ''}` })}
         onMarkDone={handleMarkCinemaWatched}
@@ -235,7 +239,9 @@ export const HomeScreen: React.FC<any> = ({ navigation }) => {
         isBookmarked={bookmarkedBookIds.has(item.externalId)}
         cardHeight={cardContainerHeight}
         onReadSummary={handleReadBookSummary}
-        onCopyTakeaways={(b) => Alert.alert('Mental Models Copied', b.summary?.takeaways?.join('\n\n') || b.title)}
+        onCopyTakeaways={(b) =>
+          Share.share({ message: `${b.title}\n\n${b.summary?.takeaways?.join('\n\n') || b.title}` }).catch(() => {})
+        }
         onToggleBookmark={handleToggleBookBookmark}
         onShareBook={(b) => Share.share({ message: `Distilled Book Takeaways from "${b.title}" by ${b.author}: ${b.url || ''}` })}
         onMarkDone={handleMarkBookFinished}
@@ -341,6 +347,8 @@ export const HomeScreen: React.FC<any> = ({ navigation }) => {
               loadingColor={colors.primary}
               refreshing={refreshing}
               onRefresh={handleRefresh}
+              onEndReached={loadMoreVideos}
+              loadingMore={loadingMoreVideos}
               emptyComponent={
                 <FeedEmptyState
                   activeTab={activeTab}

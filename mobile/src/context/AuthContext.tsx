@@ -23,6 +23,21 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+async function registerCurrentDevice() {
+  try {
+    let deviceToken = await AsyncStorage.getItem('@sumora_device_token');
+    if (!deviceToken) {
+      const randomStr =
+        Math.random().toString(36).substring(2, 12) + Math.random().toString(36).substring(2, 12);
+      deviceToken = `sumora_${Platform.OS}_${randomStr}`;
+      await AsyncStorage.setItem('@sumora_device_token', deviceToken);
+    }
+    await notificationsApi.registerDevice(deviceToken, Platform.OS === 'ios' ? 'ios' : 'android');
+  } catch (err: any) {
+    console.warn('[AuthContext] Device registration warning:', err.message);
+  }
+}
+
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -104,51 +119,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, []);
 
-  const registerCurrentDevice = async () => {
-    try {
-      let deviceToken = await AsyncStorage.getItem('@sumora_device_token');
-      if (!deviceToken) {
-        const randomStr =
-          Math.random().toString(36).substring(2, 12) + Math.random().toString(36).substring(2, 12);
-        deviceToken = `sumora_${Platform.OS}_${randomStr}`;
-        await AsyncStorage.setItem('@sumora_device_token', deviceToken);
+  const persistSession = useCallback(
+    async (nextUser: User, nextToken: string) => {
+      setAuthToken(nextToken);
+      setUser(nextUser);
+      setToken(nextToken);
+      await Promise.all([
+        AsyncStorage.setItem(STORAGE_KEYS.TOKEN, nextToken),
+        AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(nextUser)),
+      ]);
+      registerCurrentDevice().catch(() => {});
+    },
+    []
+  );
+
+  const login = useCallback(
+    async (credentials: { email: string; password: string }) => {
+      setIsLoading(true);
+      try {
+        const data = await authApi.login(credentials);
+        await persistSession(data.user, data.token);
+      } finally {
+        setIsLoading(false);
       }
-      await notificationsApi.registerDevice(deviceToken, Platform.OS === 'ios' ? 'ios' : 'android');
-    } catch (err: any) {
-      console.warn('[AuthContext] Device registration warning:', err.message);
-    }
-  };
+    },
+    [persistSession]
+  );
 
-  const persistSession = async (nextUser: User, nextToken: string) => {
-    setAuthToken(nextToken);
-    setUser(nextUser);
-    setToken(nextToken);
-    await Promise.all([
-      AsyncStorage.setItem(STORAGE_KEYS.TOKEN, nextToken),
-      AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(nextUser)),
-    ]);
-    registerCurrentDevice().catch(() => {});
-  };
-
-  const login = useCallback(async (credentials: { email: string; password: string }) => {
-    setIsLoading(true);
-    try {
-      const data = await authApi.login(credentials);
-      await persistSession(data.user, data.token);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-
-  const register = useCallback(async (credentials: { email: string; password: string }) => {
-    setIsLoading(true);
-    try {
-      const data = await authApi.register(credentials);
-      await persistSession(data.user, data.token);
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+  const register = useCallback(
+    async (credentials: { email: string; password: string }) => {
+      setIsLoading(true);
+      try {
+        const data = await authApi.register(credentials);
+        await persistSession(data.user, data.token);
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [persistSession]
+  );
 
   const logout = useCallback(async () => {
     setIsLoading(true);

@@ -2,7 +2,6 @@ import React, { useState, useMemo, useCallback, useRef, useEffect } from 'react'
 import {
   View,
   Text,
-  FlatList,
   TouchableOpacity,
   ActivityIndicator,
   ListRenderItemInfo,
@@ -17,7 +16,6 @@ import {
 } from 'react-native';
 import FastImage, { ImageStyle } from '@d11/react-native-fast-image';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../context/ThemeContext';
@@ -443,7 +441,7 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
   const [avatarUrl, setAvatarUrl] = useState<string | null>(thumbnailUrl || null);
   const [trackedSource, setTrackedSource] = useState<TrackedSource | null>(null);
-  const [isTrackingActive, setIsTrackingActive] = useState<boolean>(true);
+  const [isTrackingActive, setIsTrackingActive] = useState<boolean>(false);
   const [activeCount, setActiveCount] = useState<number>(0);
 
   const fetchChannelTrackingState = useCallback(() => {
@@ -458,9 +456,12 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         if (found) {
           setTrackedSource(found);
           setIsTrackingActive(found.isActive !== false);
-          if (found.thumbnailUrl && !avatarUrl) {
-            setAvatarUrl(found.thumbnailUrl);
+          if (found.thumbnailUrl) {
+            setAvatarUrl((prev) => prev || found.thumbnailUrl || null);
           }
+        } else {
+          setTrackedSource(null);
+          setIsTrackingActive(false);
         }
       })
       .catch((err) => {
@@ -469,14 +470,31 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
     return () => {
       isMounted = false;
     };
-  }, [channelId, avatarUrl]);
+  }, [channelId]);
 
   useEffect(() => {
     return fetchChannelTrackingState();
   }, [fetchChannelTrackingState]);
 
+  const syncActiveTrackedStorage = useCallback(async (targetId: string, active: boolean) => {
+    try {
+      const stored = await AsyncStorage.getItem(ACTIVE_TRACKED_KEY);
+      const ids: string[] = stored ? JSON.parse(stored) : [];
+      const updated = active
+        ? ids.includes(targetId)
+          ? ids
+          : [...ids, targetId]
+        : ids.filter((id) => id !== channelId && id !== targetId);
+      await AsyncStorage.setItem(ACTIVE_TRACKED_KEY, JSON.stringify(updated));
+    } catch {}
+  }, [channelId]);
+
   const handleToggleTracking = useCallback(async () => {
     if (isTrackingActive) {
+      if (!trackedSource) {
+        setIsTrackingActive(false);
+        return;
+      }
       Alert.alert(
         'Pause AI Tracking?',
         `Pause automatic AI summaries & push alerts for "${channelName}"? This frees up 1 tracking slot.`,
@@ -486,22 +504,20 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
             text: 'Pause Tracking',
             style: 'default',
             onPress: async () => {
+              const prevActive = isTrackingActive;
+              const prevCount = activeCount;
               setIsTrackingActive(false);
               setActiveCount((c) => Math.max(0, c - 1));
 
               try {
-                const stored = await AsyncStorage.getItem(ACTIVE_TRACKED_KEY);
-                if (stored) {
-                  const ids: string[] = JSON.parse(stored);
-                  const updated = ids.filter((id) => id !== channelId && id !== trackedSource?.id);
-                  await AsyncStorage.setItem(ACTIVE_TRACKED_KEY, JSON.stringify(updated));
-                }
-              } catch {}
-
-              try {
-                await sourcesApi.toggle(trackedSource?.id || channelId);
+                const updatedSource = await sourcesApi.toggle(trackedSource.id);
+                setTrackedSource(updatedSource);
+                await syncActiveTrackedStorage(updatedSource.id, false);
               } catch (err: any) {
                 console.warn('[ChannelDetail] Toggle tracking failed:', err?.message);
+                setIsTrackingActive(prevActive);
+                setActiveCount(prevCount);
+                Alert.alert('Unable to Pause Tracking', err?.message || 'Please try again.');
               }
             },
           },
@@ -516,26 +532,30 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         return;
       }
 
+      const prevActive = isTrackingActive;
+      const prevCount = activeCount;
       setIsTrackingActive(true);
       setActiveCount((c) => c + 1);
 
       try {
-        const stored = await AsyncStorage.getItem(ACTIVE_TRACKED_KEY);
-        const ids: string[] = stored ? JSON.parse(stored) : [];
-        const targetId = trackedSource?.id || channelId;
-        if (!ids.includes(targetId)) {
-          ids.push(targetId);
-          await AsyncStorage.setItem(ACTIVE_TRACKED_KEY, JSON.stringify(ids));
-        }
-      } catch {}
-
-      try {
-        await sourcesApi.toggle(trackedSource?.id || channelId);
+        const updatedSource = trackedSource
+          ? await sourcesApi.toggle(trackedSource.id)
+          : await sourcesApi.add({
+              platform: 'youtube',
+              sourceId: channelId,
+              sourceName: channelName,
+            });
+        setTrackedSource(updatedSource);
+        setIsTrackingActive(updatedSource.isActive !== false);
+        await syncActiveTrackedStorage(updatedSource.id, true);
       } catch (err: any) {
         console.warn('[ChannelDetail] Toggle tracking failed:', err?.message);
+        setIsTrackingActive(prevActive);
+        setActiveCount(prevCount);
+        Alert.alert('Unable to Enable Tracking', err?.message || 'Please try again.');
       }
     }
-  }, [isTrackingActive, activeCount, channelName, channelId, trackedSource]);
+  }, [isTrackingActive, activeCount, channelName, channelId, trackedSource, syncActiveTrackedStorage]);
 
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -545,7 +565,7 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   const [customBounds, setCustomBounds] = useState<DateBounds | null>(null);
   const [customLabel, setCustomLabel] = useState<string>('📅 Custom');
   const [selectedPresetDays, setSelectedPresetDays] = useState<number | null>(null);
-  const [backfilling, setBackfilling] = useState(false);
+  const [, setBackfilling] = useState(false);
   const [heroHeight, setHeroHeight] = useState(150);
 
   // In-memory tab video cache: guarantees instant 0ms switching without screen reload
@@ -832,19 +852,6 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
     scrollYRef.current = new Animated.Value(0);
   }
   const scrollY = scrollYRef.current;
-
-  // Header compact profile (avatar + title) smoothly animates in ONLY when hero reaches header
-  const headerOpacity = scrollY.interpolate({
-    inputRange: [0, Math.max(heroHeight - 30, 80), heroHeight],
-    outputRange: [0, 0, 1],
-    extrapolate: 'clamp',
-  });
-
-  const headerTranslateY = scrollY.interpolate({
-    inputRange: [0, Math.max(heroHeight - 30, 80), heroHeight],
-    outputRange: [8, 8, 0],
-    extrapolate: 'clamp',
-  });
 
   // Hero avatar subtly scales on pull-down
   const heroAvatarScale = scrollY.interpolate({

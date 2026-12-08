@@ -1,6 +1,6 @@
 const transcriptService = require('./transcript.service');
 const prisma = require('../../config/db');
-const inlinePipeline = require('../pipeline/inline-pipeline.service');
+const videosService = require('../videos/videos.service');
 
 class TranscriptController {
   async getTranscript(req, res, next) {
@@ -45,15 +45,10 @@ class TranscriptController {
         language,
       });
 
-      // Automatically trigger summarization now that transcript is persisted
+      // Automatically trigger summarization via BullMQ queue (with inline fallback)
       const video = await prisma.video.findUnique({ where: { videoId } });
       if (video) {
-        inlinePipeline.fireAndForget({
-          videoId,
-          channelId: video.channelId,
-          title: video.title,
-          videoUrl: video.videoUrl,
-        });
+        await videosService.requestSummarization(videoId).catch(() => {});
       }
 
       res.status(201).json({

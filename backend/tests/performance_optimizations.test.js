@@ -379,6 +379,36 @@ async function runTests() {
     videosService._enqueueOrRunPipeline = origEnqueue;
   }
 
+  // Test 9: WorkerManager._checkRedisAvailable connects cleanly when Redis is up
+  console.log('\nTest 9: WorkerManager Redis probe & getSummary/getSummaryStatus null-safe fallback');
+  const workerManager = require('../src/jobs/worker.manager');
+  const redisProbeResult = await workerManager._checkRedisAvailable();
+  if (isRedisReady()) {
+    assert.strictEqual(redisProbeResult, true, 'WorkerManager._checkRedisAvailable must return true when Redis is reachable');
+  } else {
+    assert.strictEqual(typeof redisProbeResult, 'boolean');
+  }
+
+  const origFindStatus = prisma.video.findUnique.bind(prisma.video);
+  try {
+    prisma.video.findUnique = async () => null;
+    for (const fn of [
+      () => videosService.getSummary('nonExistentId', null),
+      () => videosService.getSummaryStatus('nonExistentId', null),
+    ]) {
+      let err404 = null;
+      try {
+        await fn();
+      } catch (e) {
+        err404 = e;
+      }
+      assert.ok(err404 && err404.status === 404, 'Must cleanly throw 404 without ReferenceError');
+    }
+    console.log('  ✅ WorkerManager Redis probe & getSummary/getSummaryStatus verified.');
+  } finally {
+    prisma.video.findUnique = origFindStatus;
+  }
+
   await aiStream.closeStreamSubscriber();
   await prisma.$disconnect();
   await closeRedisClients();

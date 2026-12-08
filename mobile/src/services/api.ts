@@ -32,21 +32,35 @@ export function getAuthToken(): string | null {
   return authToken;
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+async function request<T>(
+  endpoint: string,
+  options: RequestInit & { timeoutMs?: number } = {}
+): Promise<T> {
+  const { timeoutMs = 15000, ...fetchOptions } = options;
   const url = `${API_BASE_URL}${endpoint}`;
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string>),
+    ...(fetchOptions.headers as Record<string, string>),
   };
 
   if (authToken) {
     headers.Authorization = `Bearer ${authToken}`;
   }
 
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller
+    ? setTimeout(() => {
+        try {
+          controller.abort();
+        } catch {}
+      }, timeoutMs)
+    : null;
+
   try {
     const response = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       headers,
+      ...(controller ? { signal: controller.signal } : {}),
     });
 
     let data: any = null;
@@ -64,8 +78,14 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
     return (data || {}) as T;
   } catch (error: any) {
-    console.warn(`[API] Request failed for ${endpoint}:`, error.message);
-    throw error;
+    const message =
+      error?.name === 'AbortError'
+        ? `Request timed out after ${Math.round(timeoutMs / 1000)}s`
+        : error?.message || 'Network request failed';
+    console.warn(`[API] Request failed for ${endpoint}:`, message);
+    throw new Error(message);
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 }
 
@@ -183,8 +203,8 @@ export const videosApi = {
   getFeed: async (
     page = 1,
     limit = 20,
-    opts: { channelId?: string; from?: string; to?: string; search?: string; sort?: string } = {}
-  ): Promise<{ videos: VideoItem[]; totalPages: number }> => {
+    opts: { channelId?: string; from?: string; to?: string; search?: string; sort?: string; cursor?: string } = {}
+  ): Promise<{ videos: VideoItem[]; totalPages: number; nextCursor?: string | null; hasMore?: boolean }> => {
     const params = new URLSearchParams({
       page: String(page),
       limit: String(limit),
@@ -194,13 +214,17 @@ export const videosApi = {
     if (opts.to)        params.set('to', opts.to);
     if (opts.search)    params.set('search', opts.search);
     if (opts.sort)      params.set('sort', opts.sort);
+    if (opts.cursor)    params.set('cursor', opts.cursor);
 
-    const res = await request<{ data: VideoItem[]; pagination: { totalPages: number } }>(
-      `/videos?${params.toString()}`
-    );
+    const res = await request<{
+      data: VideoItem[];
+      pagination: { totalPages?: number; nextCursor?: string | null; hasMore?: boolean };
+    }>(`/videos?${params.toString()}`);
     return {
       videos: res.data,
       totalPages: res.pagination?.totalPages || 1,
+      nextCursor: res.pagination?.nextCursor ?? null,
+      hasMore: res.pagination?.hasMore,
     };
   },
 
