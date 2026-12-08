@@ -10,20 +10,23 @@ import {
   configureAuthHandlers,
 } from '../services/api';
 
-const STORAGE_KEYS = {
-  TOKEN: '@sumora_auth_token',
-  REFRESH_TOKEN: '@sumora_refresh_token',
-  USER: '@sumora_auth_user',
-};
+import {
+  AUTH_STORAGE_KEYS,
+  loadStoredSession,
+  saveStoredSession,
+  saveStoredUser,
+  getStoredRefreshToken,
+  clearStoredSessionStorage,
+} from '../utils/tokenStorage';
 
 async function registerCurrentDevice(): Promise<void> {
   try {
-    let deviceToken = await AsyncStorage.getItem('@sumora_device_token');
+    let deviceToken = await AsyncStorage.getItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN);
     if (!deviceToken) {
       const randomStr =
         Math.random().toString(36).substring(2, 12) + Math.random().toString(36).substring(2, 12);
       deviceToken = `sumora_${Platform.OS}_${randomStr}`;
-      await AsyncStorage.setItem('@sumora_device_token', deviceToken);
+      await AsyncStorage.setItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN, deviceToken);
     }
     await notificationsApi.registerDevice(deviceToken, Platform.OS === 'ios' ? 'ios' : 'android');
   } catch (err: any) {
@@ -33,11 +36,7 @@ async function registerCurrentDevice(): Promise<void> {
 
 async function clearStoredSession(): Promise<void> {
   clearAuthTokens();
-  await Promise.all([
-    AsyncStorage.removeItem(STORAGE_KEYS.TOKEN),
-    AsyncStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN),
-    AsyncStorage.removeItem(STORAGE_KEYS.USER),
-  ]).catch(() => {});
+  await clearStoredSessionStorage();
 }
 
 interface AuthContextType {
@@ -48,7 +47,9 @@ interface AuthContextType {
   isRestoring: boolean;
   login: (credentials: { email: string; password: string }) => Promise<void>;
   register: (credentials: { email: string; password: string }) => Promise<void>;
+  changePassword: (payload: { currentPassword: string; newPassword: string }) => Promise<void>;
   logout: () => Promise<void>;
+  logoutAllDevices: () => Promise<void>;
   deleteAccount: () => Promise<void>;
 }
 
@@ -80,16 +81,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(nextUser);
         }
       }
-      const writes: Promise<void>[] = [AsyncStorage.setItem(STORAGE_KEYS.TOKEN, nextAccessToken)];
-      if (nextRefreshToken) {
-        writes.push(AsyncStorage.setItem(STORAGE_KEYS.REFRESH_TOKEN, nextRefreshToken));
-      } else {
-        writes.push(AsyncStorage.removeItem(STORAGE_KEYS.REFRESH_TOKEN));
-      }
-      if (nextUser) {
-        writes.push(AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(nextUser)));
-      }
-      await Promise.all(writes);
+      await saveStoredSession({
+        accessToken: nextAccessToken,
+        refreshToken: nextRefreshToken,
+        user: nextUser,
+      });
     },
     []
   );
@@ -118,11 +114,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     async function restoreSession() {
       try {
-        const [savedToken, savedRefreshToken, savedUserJson] = await Promise.all([
-          AsyncStorage.getItem(STORAGE_KEYS.TOKEN),
-          AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN),
-          AsyncStorage.getItem(STORAGE_KEYS.USER),
-        ]);
+        const { accessToken: savedToken, refreshToken: savedRefreshToken, user: parsedUser } =
+          await loadStoredSession();
 
         if (!savedToken && !savedRefreshToken) {
           return;
@@ -132,13 +125,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           accessToken: savedToken,
           refreshToken: savedRefreshToken,
         });
-
-        let parsedUser: User | null = null;
-        if (savedUserJson) {
-          try {
-            parsedUser = JSON.parse(savedUserJson);
-          } catch {}
-        }
 
         if (active) {
           if (savedToken) setToken(savedToken);
@@ -150,7 +136,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const freshUser = await authApi.getMe();
           if (active) {
             setUser(freshUser);
-            await AsyncStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(freshUser));
+            await saveStoredUser(freshUser);
             registerCurrentDevice().catch(() => {});
           }
         } catch (err: any) {
@@ -216,18 +202,29 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [persistSession]
   );
 
-  const logout = useCallback(async () => {
+  const changePassword = useCallback(
+    async (payload: { currentPassword: string; newPassword: string }) => {
+      const data = await authApi.changePassword(payload);
+      await persistSession(data.user, data.accessToken || data.token, data.refreshToken || null);
+    },
+    [persistSession]
+  );
+
+  const performLogout = useCallback(async (allDevices: boolean) => {
     setIsLoading(true);
     try {
       const [deviceToken, storedRefresh] = await Promise.all([
-        AsyncStorage.getItem('@sumora_device_token').catch(() => null),
-        AsyncStorage.getItem(STORAGE_KEYS.REFRESH_TOKEN).catch(() => null),
+        AsyncStorage.getItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => null),
+        getStoredRefreshToken(),
       ]);
       if (deviceToken) {
         await notificationsApi.unregisterDevice(deviceToken).catch(() => {});
-        await AsyncStorage.removeItem('@sumora_device_token').catch(() => {});
+        await AsyncStorage.removeItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => {});
       }
-      await authApi.logout({ refreshToken: storedRefresh });
+      await authApi.logout({
+        refreshToken: storedRefresh,
+        ...(allDevices ? { allDevices: true } : {}),
+      });
     } catch {
       // Clear local session cleanly even if offline
     } finally {
@@ -240,13 +237,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const logout = useCallback(async () => performLogout(false), [performLogout]);
+
+  const logoutAllDevices = useCallback(async () => performLogout(true), [performLogout]);
+
   const deleteAccount = useCallback(async () => {
     setIsLoading(true);
     try {
-      const deviceToken = await AsyncStorage.getItem('@sumora_device_token').catch(() => null);
+      const deviceToken = await AsyncStorage.getItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => null);
       if (deviceToken) {
         await notificationsApi.unregisterDevice(deviceToken).catch(() => {});
-        await AsyncStorage.removeItem('@sumora_device_token').catch(() => {});
+        await AsyncStorage.removeItem(AUTH_STORAGE_KEYS.DEVICE_TOKEN).catch(() => {});
       }
       await authApi.deleteAccount();
     } finally {
@@ -269,7 +270,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         isRestoring,
         login,
         register,
+        changePassword,
         logout,
+        logoutAllDevices,
         deleteAccount,
       }}>
       {children}

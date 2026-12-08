@@ -1,14 +1,16 @@
 const { z } = require('zod');
 
+const passwordPolicySchema = z
+  .string()
+  .min(8, 'Password must be at least 8 characters long')
+  .max(128, 'Password must not exceed 128 characters')
+  .regex(/[A-Z]/, 'Password must include at least one uppercase letter')
+  .regex(/[a-z]/, 'Password must include at least one lowercase letter')
+  .regex(/[0-9]/, 'Password must include at least one number');
+
 const registerSchema = z.object({
   email: z.string().trim().email('Invalid email address format').max(254, 'Email address is too long'),
-  password: z
-    .string()
-    .min(8, 'Password must be at least 8 characters long')
-    .max(128, 'Password must not exceed 128 characters')
-    .regex(/[A-Z]/, 'Password must include at least one uppercase letter')
-    .regex(/[a-z]/, 'Password must include at least one lowercase letter')
-    .regex(/[0-9]/, 'Password must include at least one number'),
+  password: passwordPolicySchema,
 });
 
 const loginSchema = z.object({
@@ -27,6 +29,14 @@ const logoutSchema = z
   })
   .optional()
   .default({});
+
+const changePasswordSchema = z.object({
+  currentPassword: z
+    .string()
+    .min(1, 'Current password is required')
+    .max(128, 'Password must not exceed 128 characters'),
+  newPassword: passwordPolicySchema,
+});
 
 function createBodyValidator(schema) {
   return function validateBody(req, res, next) {
@@ -51,4 +61,5 @@ module.exports = {
   validateLogin: createBodyValidator(loginSchema),
   validateRefresh: createBodyValidator(refreshSchema),
   validateLogout: createBodyValidator(logoutSchema),
+  validateChangePassword: createBodyValidator(changePasswordSchema),
 };

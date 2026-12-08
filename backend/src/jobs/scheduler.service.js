@@ -65,6 +65,39 @@ class SchedulerService {
    */
   start() {
     console.log('[Scheduler] Background sync daemon disabled: strictly on-demand on user tap.');
+    this.startTokenCleanup();
+  }
+
+  async runTokenCleanup() {
+    try {
+      const authService = require('../modules/auth/auth.service');
+      const { deletedCount } = await authService.cleanupExpiredRefreshTokens();
+      if (deletedCount > 0) {
+        console.log(`[Scheduler] Cleaned up ${deletedCount} expired/old refresh tokens.`);
+      }
+      return { deletedCount };
+    } catch (err) {
+      console.warn('[Scheduler] Refresh token cleanup note:', err.message);
+      return { deletedCount: 0 };
+    }
+  }
+
+  startTokenCleanup(intervalMs = 6 * 60 * 60 * 1000) {
+    if (this.tokenCleanupTimer) return;
+    // Non-blocking periodic purge; unref() ensures it never keeps tests or CLI scripts alive.
+    this.tokenCleanupTimer = setInterval(() => {
+      this.runTokenCleanup().catch(() => {});
+    }, intervalMs);
+    if (typeof this.tokenCleanupTimer.unref === 'function') {
+      this.tokenCleanupTimer.unref();
+    }
+  }
+
+  stopTokenCleanup() {
+    if (this.tokenCleanupTimer) {
+      clearInterval(this.tokenCleanupTimer);
+      this.tokenCleanupTimer = null;
+    }
   }
 
   /**
@@ -164,6 +197,8 @@ class SchedulerService {
       } catch (redditErr) {
         console.warn('[Scheduler] Reddit sync note:', redditErr.message);
       }
+
+      await this.runTokenCleanup();
 
       return {
         channelsChecked: channelIds.length,

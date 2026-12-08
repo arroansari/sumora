@@ -304,6 +304,19 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
   }
 }
 
+function applyAuthSessionResponse(session: AuthSessionResponse): AuthSessionResponse {
+  const accessToken = session.accessToken || session.token;
+  setAuthTokens({
+    accessToken,
+    refreshToken: session.refreshToken ?? null,
+  });
+  return {
+    ...session,
+    token: accessToken,
+    accessToken,
+  };
+}
+
 // Authentication API
 export const authApi = {
   login: async (credentials: { email: string; password: string }): Promise<AuthSessionResponse> => {
@@ -313,16 +326,7 @@ export const authApi = {
       skipAuthRefresh: true,
       skipAuthHeader: true,
     });
-    const accessToken = res.data.accessToken || res.data.token;
-    setAuthTokens({
-      accessToken,
-      refreshToken: res.data.refreshToken ?? null,
-    });
-    return {
-      ...res.data,
-      token: accessToken,
-      accessToken,
-    };
+    return applyAuthSessionResponse(res.data);
   },
 
   register: async (credentials: { email: string; password: string }): Promise<AuthSessionResponse> => {
@@ -332,16 +336,24 @@ export const authApi = {
       skipAuthRefresh: true,
       skipAuthHeader: true,
     });
-    const accessToken = res.data.accessToken || res.data.token;
-    setAuthTokens({
-      accessToken,
-      refreshToken: res.data.refreshToken ?? null,
+    return applyAuthSessionResponse(res.data);
+  },
+
+  changePassword: async (payload: {
+    currentPassword: string;
+    newPassword: string;
+  }): Promise<AuthSessionResponse> => {
+    const res = await request<{ data: AuthSessionResponse }>('/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     });
-    return {
-      ...res.data,
-      token: accessToken,
-      accessToken,
-    };
+    const normalized = applyAuthSessionResponse(res.data);
+    await authHandlers.onTokensRefreshed?.({
+      accessToken: normalized.accessToken,
+      refreshToken: normalized.refreshToken,
+      user: normalized.user,
+    });
+    return normalized;
   },
 
   refresh: async (overrideRefreshToken?: string): Promise<string | null> => {

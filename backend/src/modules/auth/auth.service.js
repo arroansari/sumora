@@ -348,6 +348,74 @@ class AuthService {
 
     return { message: 'Account and all associated personal data have been permanently deleted.' };
   }
+
+  /**
+   * Changes an authenticated user's password, revokes all prior access/refresh tokens,
+   * and issues a fresh session token pair for the active client.
+   */
+  async changePassword(userId, { currentPassword, newPassword, accessToken = null }, meta = {}) {
+    if (!currentPassword || !newPassword) {
+      throw createAuthError('Current password and new password are required', 400, 'ValidationError');
+    }
+    if (currentPassword === newPassword) {
+      throw createAuthError('New password must be different from your current password', 400, 'ValidationError');
+    }
+
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) {
+      throw createAuthError('User not found', 404, 'NotFoundError');
+    }
+
+    const isPasswordValid = await bcrypt.compare(currentPassword, user.passwordHash);
+    if (!isPasswordValid) {
+      // Return 400 instead of 401 so authenticated mobile clients treat this as form validation feedback rather than an expired session.
+      throw createAuthError('Current password is incorrect', 400, 'InvalidPasswordError');
+    }
+
+    const passwordHash = await bcrypt.hash(newPassword, 10);
+    await this._blacklistAccessToken(accessToken);
+    await revokeAllForUser(userId);
+
+    const { cleanUser, session } = await prisma.$transaction(async (tx) => {
+      const updatedUser = await tx.user.update({
+        where: { id: userId },
+        data: { passwordHash },
+      });
+      await tx.refreshToken.updateMany({
+        where: { userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      const sanitized = sanitizeUser(updatedUser);
+      const issued = await this._issueSessionTokens(sanitized, meta, tx);
+      return { cleanUser: sanitized, session: issued };
+    });
+
+    await cache.del(`cache:user:${userId}`);
+
+    return {
+      user: cleanUser,
+      ...session,
+    };
+  }
+
+  /**
+   * Globally deletes expired refresh tokens and long-revoked audit rows.
+   */
+  async cleanupExpiredRefreshTokens({ revokedRetentionDays = 7 } = {}) {
+    const now = new Date();
+    const revokedCutoff = new Date(now.getTime() - revokedRetentionDays * 24 * 60 * 60 * 1000);
+
+    const result = await prisma.refreshToken.deleteMany({
+      where: {
+        OR: [
+          { expiresAt: { lt: now } },
+          { revokedAt: { lt: revokedCutoff } },
+        ],
+      },
+    });
+
+    return { deletedCount: result.count };
+  }
 }
 
 module.exports = new AuthService();

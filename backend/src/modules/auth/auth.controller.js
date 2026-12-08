@@ -92,6 +92,27 @@ class AuthController {
     }
   }
 
+  async changePassword(req, res, next) {
+    try {
+      const result = await authService.changePassword(
+        req.user.id,
+        {
+          currentPassword: req.body.currentPassword,
+          newPassword: req.body.newPassword,
+          accessToken: extractAccessToken(req),
+        },
+        extractRequestMeta(req)
+      );
+      res.status(200).json({
+        success: true,
+        message: 'Password updated successfully.',
+        data: result,
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async deleteAccount(req, res, next) {
     try {
       const result = await authService.deleteAccount(req.user.id, {

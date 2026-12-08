@@ -160,8 +160,12 @@ async function runTests() {
   const logoutRoute = authRoutes.stack.find(
     (layer) => layer.route && layer.route.path === '/logout' && layer.route.methods.post
   );
+  const changePasswordRoute = authRoutes.stack.find(
+    (layer) => layer.route && layer.route.path === '/change-password' && layer.route.methods.post
+  );
   assert.ok(refreshRoute, 'POST /refresh route must be registered');
   assert.ok(logoutRoute, 'POST /logout route must be registered');
+  assert.ok(changePasswordRoute, 'POST /change-password route must be registered');
   console.log('  ✅ Auth routes verified.');
 
   // Test 10: DB-backed register, login, refresh rotation, reuse detection & logout
@@ -227,6 +231,103 @@ async function runTests() {
     assert.strictEqual(fulfilledCount, 1, 'Exactly one concurrent refresh may succeed');
     assert.strictEqual(rejectedCount, 1, 'Second concurrent refresh must be rejected');
     console.log('  ✅ Register, login, rotation, reuse detection, race safety & logout verified.');
+
+    // Test 11: Change password revokes all prior sessions & mints fresh working tokens
+    console.log('\nTest 11: Password change & global refresh token cleanup');
+    const otherDeviceSession = await authService.login({ email: testEmail, password: 'Password123!' });
+    const activeSession = await authService.login({ email: testEmail, password: 'Password123!' });
+
+    let wrongPassErr = null;
+    try {
+      await authService.changePassword(createdUserId, {
+        currentPassword: 'WrongPassword123!',
+        newPassword: 'NewPassword123!',
+        accessToken: activeSession.accessToken,
+      });
+    } catch (e) {
+      wrongPassErr = e;
+    }
+    assert.ok(wrongPassErr && wrongPassErr.status === 400, 'Wrong current password must return 400');
+
+    const changedSession = await authService.changePassword(createdUserId, {
+      currentPassword: 'Password123!',
+      newPassword: 'NewPassword123!',
+      accessToken: activeSession.accessToken,
+    });
+    assert.ok(
+      changedSession.accessToken && changedSession.refreshToken,
+      'changePassword must return fresh access and refresh tokens'
+    );
+    assert.strictEqual(
+      await isTokenRevoked(verifyAccessToken(otherDeviceSession.accessToken)),
+      true,
+      'changePassword must revoke access tokens on other devices'
+    );
+    assert.strictEqual(
+      await isTokenRevoked(verifyAccessToken(activeSession.accessToken)),
+      true,
+      'changePassword must blacklist the previous active access token'
+    );
+    assert.strictEqual(
+      await isTokenRevoked(verifyAccessToken(changedSession.accessToken)),
+      false,
+      'Newly minted access token from changePassword must remain valid'
+    );
+
+    let revokedOtherRefreshErr = null;
+    try {
+      await authService.refresh({ refreshToken: otherDeviceSession.refreshToken });
+    } catch (e) {
+      revokedOtherRefreshErr = e;
+    }
+    assert.ok(
+      revokedOtherRefreshErr && revokedOtherRefreshErr.status === 401,
+      'Other device refresh token must fail after password change'
+    );
+
+    const postChangeRefresh = await authService.refresh({ refreshToken: changedSession.refreshToken });
+    assert.ok(postChangeRefresh.accessToken && postChangeRefresh.refreshToken, 'New refresh token must rotate');
+
+    let oldPassLoginErr = null;
+    try {
+      await authService.login({ email: testEmail, password: 'Password123!' });
+    } catch (e) {
+      oldPassLoginErr = e;
+    }
+    assert.ok(oldPassLoginErr && oldPassLoginErr.status === 401, 'Old password must no longer authenticate');
+
+    const newPassLogin = await authService.login({ email: testEmail, password: 'NewPassword123!' });
+    assert.ok(newPassLogin.accessToken && newPassLogin.refreshToken, 'New password must authenticate');
+
+    // Global expired & long-revoked refresh token cleanup
+    const expiredId = `expired-${Date.now()}`;
+    const oldRevokedId = `old-revoked-${Date.now()}`;
+    await prisma.refreshToken.createMany({
+      data: [
+        {
+          id: expiredId,
+          userId: createdUserId,
+          tokenHash: `hash_${expiredId}`,
+          familyId: `fam_${expiredId}`,
+          expiresAt: new Date(Date.now() - 60_000),
+        },
+        {
+          id: oldRevokedId,
+          userId: createdUserId,
+          tokenHash: `hash_${oldRevokedId}`,
+          familyId: `fam_${oldRevokedId}`,
+          expiresAt: new Date(Date.now() + 86_400_000),
+          revokedAt: new Date(Date.now() - 8 * 86_400_000),
+        },
+      ],
+    });
+    const cleanupRes = await authService.cleanupExpiredRefreshTokens();
+    assert.ok(cleanupRes.deletedCount >= 2, 'Global cleanup must purge expired and long-revoked rows');
+    const remainingStale = await prisma.refreshToken.count({
+      where: { id: { in: [expiredId, oldRevokedId] } },
+    });
+    assert.strictEqual(remainingStale, 0, 'Cleaned-up rows must no longer exist in database');
+    console.log('  ✅ Password change revocation & global refresh token cleanup verified.');
   } finally {
     if (createdUserId) {
       await authService.deleteAccount(createdUserId).catch(() => {});

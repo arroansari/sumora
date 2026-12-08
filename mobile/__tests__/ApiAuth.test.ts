@@ -182,4 +182,67 @@ describe('Shared API Auth & Single-Flight Refresh Interceptor', () => {
     expect(me.email).toBe('sync@sumora.app');
     expect(refreshHits).toBe(0);
   });
+
+  test('authApi.changePassword updates active tokens and notifies persistence handler', async () => {
+    const initialJwt = makeJwt(600);
+    const updatedJwt = makeJwt(900);
+    setAuthTokens({ accessToken: initialJwt, refreshToken: 'refresh-old' });
+
+    const persistedUpdates: Array<{ accessToken: string; refreshToken: string }> = [];
+    configureAuthHandlers({
+      onTokensRefreshed: ({ accessToken, refreshToken }) => {
+        persistedUpdates.push({ accessToken, refreshToken });
+      },
+    });
+
+    g.fetch = jest.fn(async (url: any, init: any) => {
+      expect(String(url)).toMatch(/\/auth\/change-password$/);
+      expect(init?.headers?.Authorization).toBe(`Bearer ${initialJwt}`);
+      return jsonResponse({
+        data: {
+          user: { id: 'u-1', email: 'sync@sumora.app', createdAt: '2026-01-01T00:00:00.000Z' },
+          token: updatedJwt,
+          accessToken: updatedJwt,
+          refreshToken: 'refresh-updated',
+        },
+      });
+    });
+
+    const result = await authApi.changePassword({
+      currentPassword: 'Password123!',
+      newPassword: 'NewPassword123!',
+    });
+
+    expect(result.accessToken).toBe(updatedJwt);
+    expect(getAuthToken()).toBe(updatedJwt);
+    expect(getRefreshToken()).toBe('refresh-updated');
+    expect(persistedUpdates).toEqual([{ accessToken: updatedJwt, refreshToken: 'refresh-updated' }]);
+  });
+
+  test('authApi.changePassword surfaces 400 wrong-password errors without triggering refresh or logout', async () => {
+    const activeJwt = makeJwt(600);
+    setAuthTokens({ accessToken: activeJwt, refreshToken: 'refresh-active' });
+
+    let authFailureCount = 0;
+    let refreshHits = 0;
+    configureAuthHandlers({
+      onAuthFailure: () => {
+        authFailureCount += 1;
+      },
+    });
+
+    g.fetch = jest.fn(async (url: any) => {
+      if (String(url).endsWith('/auth/refresh')) {
+        refreshHits += 1;
+      }
+      return jsonResponse({ error: 'InvalidPasswordError', message: 'Current password is incorrect' }, 400);
+    });
+
+    await expect(
+      authApi.changePassword({ currentPassword: 'Wrong', newPassword: 'NewPassword123!' })
+    ).rejects.toThrow('Current password is incorrect');
+    expect(refreshHits).toBe(0);
+    expect(authFailureCount).toBe(0);
+    expect(getAuthToken()).toBe(activeJwt);
+  });
 });
