@@ -3,6 +3,7 @@ const webSubService = require('../integrations/youtube/websub.service');
 const cache = require('../../utils/cache.util');
 
 const SOURCES_CACHE_TTL_SEC = 60;
+const MAX_ACTIVE_TRACKED_SOURCES = 50;
 
 const SOURCE_SELECT = {
   id: true,
@@ -128,12 +129,12 @@ class SourcesService {
       });
     }
 
-    // Auto-cap active channels to at most 50 if legacy database had all active
+    // Auto-cap active channels to MAX_ACTIVE_TRACKED_SOURCES if legacy database exceeded cap
     const activeYoutube = sources.filter(
       (s) => s.platform.toLowerCase() === 'youtube' && s.isActive
     );
-    if (activeYoutube.length > 50) {
-      const keepIds = new Set(activeYoutube.slice(0, 50).map((s) => s.id));
+    if (activeYoutube.length > MAX_ACTIVE_TRACKED_SOURCES) {
+      const keepIds = new Set(activeYoutube.slice(0, MAX_ACTIVE_TRACKED_SOURCES).map((s) => s.id));
       const deactivateIds = activeYoutube
         .filter((s) => !keepIds.has(s.id))
         .map((s) => s.id);
@@ -185,8 +186,8 @@ class SourcesService {
         },
       },
     });
-    if (!existing && activeCount >= 15) {
-      const error = new Error('Tracking limit reached: Maximum of 15 tracked channels allowed.');
+    if ((!existing || !existing.isActive) && activeCount >= MAX_ACTIVE_TRACKED_SOURCES) {
+      const error = new Error(`Tracking limit reached: Maximum of ${MAX_ACTIVE_TRACKED_SOURCES} tracked channels allowed.`);
       error.status = 400;
       throw error;
     }
@@ -265,6 +266,17 @@ class SourcesService {
     }
 
     const nextActive = !source.isActive;
+
+    if (nextActive) {
+      const activeCount = await prisma.trackedSource.count({
+        where: { userId, platform: source.platform, isActive: true },
+      });
+      if (activeCount >= MAX_ACTIVE_TRACKED_SOURCES) {
+        const error = new Error(`Tracking limit reached: Maximum of ${MAX_ACTIVE_TRACKED_SOURCES} tracked channels allowed.`);
+        error.status = 400;
+        throw error;
+      }
+    }
 
     const updated = await prisma.trackedSource.update({
       where: { id: source.id },

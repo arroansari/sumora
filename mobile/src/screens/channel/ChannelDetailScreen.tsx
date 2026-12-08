@@ -573,6 +573,7 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   const [loading, setLoading] = useState(true);
   const [tabLoading, setTabLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [dateRange, setDateRange] = useState<DateRange>('popular');
   const [customBounds, setCustomBounds] = useState<DateBounds | null>(null);
   const [customLabel, setCustomLabel] = useState<string>('📅 Custom');
@@ -580,8 +581,14 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   const [, setBackfilling] = useState(false);
   const [heroHeight, setHeroHeight] = useState(150);
 
-  // In-memory tab video cache: guarantees instant 0ms switching without screen reload
-  const tabCache = useRef<Record<string, VideoItem[]>>({});
+  // In-memory tab video cache + cursor state: guarantees 0ms tab switching and preserves infinite scroll state
+  type CachedTabPage = { videos: VideoItem[]; nextCursor: string | null; hasMore: boolean };
+  const tabCache = useRef<Record<string, CachedTabPage>>({});
+  const activeCacheKeyRef = useRef<string>('popular');
+  const nextCursorRef = useRef<string | null>(null);
+  const hasMoreRef = useRef<boolean>(false);
+  const loadingMoreRef = useRef<boolean>(false);
+  const fetchEpochRef = useRef<number>(0);
 
   // Search & Date Modal state
   const [searchQuery, setSearchQuery] = useState('');
@@ -645,19 +652,40 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   // ── Data fetching ─────────────────────────────────────────────────────────
 
   const fetchVideos = useCallback(
-    async (range: DateRange, boundsOverride?: DateBounds | null) => {
+    async (
+      range: DateRange,
+      boundsOverride?: DateBounds | null,
+      cursor: string = 'start'
+    ): Promise<CachedTabPage> => {
       if (range === 'popular') {
-        return videosApi.getPopularVideos(channelId, 10);
+        const popular = await videosApi.getPopularVideos(channelId, 10);
+        return { videos: popular, nextCursor: null, hasMore: false };
       }
       const bounds = boundsOverride !== undefined ? boundsOverride : getDateBounds(range, customBounds);
       const data = await videosApi.getFeed(1, 50, {
         channelId,
+        cursor,
         ...(bounds ? { from: bounds.from, to: bounds.to } : {}),
       });
-      return data.videos;
+      const nextCursor = data.nextCursor ?? null;
+      return {
+        videos: data.videos,
+        nextCursor,
+        hasMore: Boolean(data.hasMore && nextCursor),
+      };
     },
     [channelId, customBounds]
   );
+
+  const applyTabPage = useCallback((cacheKey: string, pageData: CachedTabPage) => {
+    activeCacheKeyRef.current = cacheKey;
+    tabCache.current[cacheKey] = pageData;
+    setVideos(pageData.videos);
+    nextCursorRef.current = pageData.nextCursor;
+    hasMoreRef.current = pageData.hasMore;
+    loadingMoreRef.current = false;
+    setLoadingMore(false);
+  }, []);
 
   const backfillAndRefetch = useCallback(
     async (isMountedRef: { current: boolean }) => {
@@ -669,24 +697,25 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
       } finally {
         if (isMountedRef.current) setBackfilling(false);
       }
-      const all = await fetchVideos('custom', null).catch(() => []);
-      if (isMountedRef.current && all.length > 0) {
-        tabCache.current['custom'] = all;
-        setVideos(all);
+      const all = await fetchVideos('custom', null).catch(
+        () => ({ videos: [], nextCursor: null, hasMore: false })
+      );
+      if (isMountedRef.current && all.videos.length > 0) {
+        applyTabPage('custom', all);
       }
     },
-    [channelId, fetchVideos]
+    [channelId, fetchVideos, applyTabPage]
   );
 
   // Initial load: fetches default 'popular' tab once on mount and caches it
   useEffect(() => {
     let isMounted = true;
+    const epoch = ++fetchEpochRef.current;
     fetchVideos('popular')
-      .then(async (vids) => {
-        if (!isMounted) return;
-        tabCache.current['popular'] = vids;
-        setVideos(vids);
-        if (vids.length === 0 && !hasBackfilled.current) {
+      .then(async (page) => {
+        if (!isMounted || epoch !== fetchEpochRef.current) return;
+        applyTabPage('popular', page);
+        if (page.videos.length === 0 && !hasBackfilled.current) {
           hasBackfilled.current = true;
           await backfillAndRefetch({ current: isMounted });
         }
@@ -711,10 +740,11 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
       setDateRange(range);
       const wasCollapsed = scrollYOffset.current >= heroHeight - 15;
       const cacheKey = range;
+      const epoch = ++fetchEpochRef.current;
 
       // 1. Instant Cache Hit: 0ms, zero lag, scroll position stays firmly pinned
       if (tabCache.current[cacheKey]) {
-        setVideos(tabCache.current[cacheKey]);
+        applyTabPage(cacheKey, tabCache.current[cacheKey]);
         if (wasCollapsed) {
           requestAnimationFrame(() => {
             flatListRef.current?.scrollToOffset({ offset: heroHeight, animated: false });
@@ -726,9 +756,9 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
       // 2. Cache Miss: Background fetch, keep list stable and docked
       setTabLoading(true);
       try {
-        const vids = await fetchVideos(range);
-        tabCache.current[cacheKey] = vids;
-        setVideos(vids);
+        const page = await fetchVideos(range);
+        if (epoch !== fetchEpochRef.current) return;
+        applyTabPage(cacheKey, page);
         if (wasCollapsed) {
           requestAnimationFrame(() => {
             flatListRef.current?.scrollToOffset({ offset: heroHeight, animated: false });
@@ -740,7 +770,7 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         setTabLoading(false);
       }
     },
-    [fetchVideos, heroHeight]
+    [fetchVideos, heroHeight, applyTabPage]
   );
 
   const handleApplyPreset = useCallback(
@@ -763,8 +793,9 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
       const wasCollapsed = scrollYOffset.current >= heroHeight - 15;
       const cacheKey = `custom_range_${bounds.from}_${bounds.to}`;
+      const epoch = ++fetchEpochRef.current;
       if (tabCache.current[cacheKey]) {
-        setVideos(tabCache.current[cacheKey]);
+        applyTabPage(cacheKey, tabCache.current[cacheKey]);
         if (wasCollapsed) {
           requestAnimationFrame(() => {
             flatListRef.current?.scrollToOffset({ offset: heroHeight, animated: false });
@@ -775,9 +806,9 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
       setTabLoading(true);
       try {
-        const vids = await fetchVideos('custom_range', bounds);
-        tabCache.current[cacheKey] = vids;
-        setVideos(vids);
+        const page = await fetchVideos('custom_range', bounds);
+        if (epoch !== fetchEpochRef.current) return;
+        applyTabPage(cacheKey, page);
         if (wasCollapsed) {
           requestAnimationFrame(() => {
             flatListRef.current?.scrollToOffset({ offset: heroHeight, animated: false });
@@ -789,7 +820,7 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         setTabLoading(false);
       }
     },
-    [fetchVideos, heroHeight]
+    [fetchVideos, heroHeight, applyTabPage]
   );
 
   const handleResetToAllTime = useCallback(() => {
@@ -802,18 +833,60 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
+    const epoch = ++fetchEpochRef.current;
     try {
-      const vids = await fetchVideos(dateRange);
+      const page = await fetchVideos(dateRange);
+      if (epoch !== fetchEpochRef.current) return;
       const cacheKey =
         dateRange === 'custom_range' && customBounds
           ? `${dateRange}_${customBounds.from}_${customBounds.to}`
           : dateRange;
-      tabCache.current[cacheKey] = vids;
-      setVideos(vids);
+      applyTabPage(cacheKey, page);
     } finally {
       setRefreshing(false);
     }
-  }, [fetchVideos, dateRange, customBounds]);
+  }, [fetchVideos, dateRange, customBounds, applyTabPage]);
+
+  const loadMoreVideos = useCallback(async () => {
+    if (
+      dateRange === 'popular' ||
+      searchQuery.trim() ||
+      loadingMoreRef.current ||
+      !hasMoreRef.current ||
+      !nextCursorRef.current
+    ) {
+      return;
+    }
+    const cacheKey = activeCacheKeyRef.current;
+    const cursor = nextCursorRef.current;
+    const epoch = fetchEpochRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMore(true);
+
+    try {
+      const page = await fetchVideos(dateRange, customBounds, cursor);
+      if (epoch !== fetchEpochRef.current || cacheKey !== activeCacheKeyRef.current) return;
+
+      const existing = tabCache.current[cacheKey]?.videos || [];
+      const seen = new Set(existing.map((v) => v.videoId));
+      const additions = page.videos.filter((v) => !seen.has(v.videoId));
+      const mergedVideos = additions.length > 0 ? [...existing, ...additions] : existing;
+      const updatedPage: CachedTabPage = {
+        videos: mergedVideos,
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
+      };
+      tabCache.current[cacheKey] = updatedPage;
+      setVideos(mergedVideos);
+      nextCursorRef.current = page.nextCursor;
+      hasMoreRef.current = page.hasMore;
+    } catch (err: any) {
+      console.warn('[ChannelDetail] Load more error:', err.message);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [dateRange, searchQuery, customBounds, fetchVideos]);
 
   const handleVideoPress = useCallback(
     (item: VideoItem) => {
@@ -1168,6 +1241,15 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         updateCellsBatchingPeriod={25}
         windowSize={5}
         removeClippedSubviews={false}
+        onEndReached={loadMoreVideos}
+        onEndReachedThreshold={0.4}
+        ListFooterComponent={
+          loadingMore ? (
+            <View style={localStyles.loadingMoreFooter}>
+              <ActivityIndicator size="small" color={colors.primary} />
+            </View>
+          ) : undefined
+        }
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -1239,3 +1321,10 @@ export const ChannelDetailScreen: React.FC<Props> = ({ route, navigation }) => {
     </View>
   );
 };
+
+const localStyles = StyleSheet.create({
+  loadingMoreFooter: {
+    paddingVertical: 18,
+    alignItems: 'center',
+  },
+});
