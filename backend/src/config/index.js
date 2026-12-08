@@ -57,7 +57,7 @@ module.exports = {
       .map((k) => k.trim())
       .filter(Boolean),
     requestTimeoutMs: parseInt(process.env.AI_REQUEST_TIMEOUT_MS, 10) || 10000,
-    videoTimeoutMs: parseInt(process.env.AI_VIDEO_TIMEOUT_MS, 10) || 40000,
+    videoTimeoutMs: parseInt(process.env.AI_VIDEO_TIMEOUT_MS, 10) || 18000,
     workerConcurrency: parseInt(process.env.AI_WORKER_CONCURRENCY, 10) || 10,
     maxRequestsPerMinute: parseInt(process.env.AI_MAX_REQUESTS_PER_MINUTE, 10) || 120,
     prewarmMinSubscribers: parseInt(process.env.PREWARM_MIN_SUBSCRIBERS, 10) || 0,

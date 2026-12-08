@@ -149,6 +149,7 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
   const [video, setVideo] = useState<VideoItem | null>(null);
   const [summary, setSummary] = useState<VideoSummary | null>(null);
   const [status, setStatus] = useState<SummaryStatus>('pending');
+  const [transcriptStatus, setTranscriptStatus] = useState<string>('pending');
   const [statusMessage, setStatusMessage] = useState<string>('Distilling summary…');
   const [loading, setLoading] = useState<boolean>(true);
   const [, setGenerating] = useState<boolean>(false);
@@ -367,6 +368,9 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
           return;
         } else {
           setStatus(statusRes.status);
+          if (statusRes.transcriptStatus) {
+            setTranscriptStatus(statusRes.transcriptStatus);
+          }
           if (statusRes.transcriptStatus === 'completed') {
             setTranscript((prev) => {
               if (!prev) {
@@ -400,6 +404,7 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
     if (activeSpace !== 'YOUTUBE') return;
     setGenerating(true);
     setStatus('processing');
+    setTranscriptStatus('pending');
     setStatusMessage('Distilling summary…');
     startPolling();
     try {
@@ -594,6 +599,7 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
             setTranscript(videoData.transcript);
           }
           setStatus(videoData.summaryStatus);
+          setTranscriptStatus(videoData.transcriptStatus || 'pending');
 
           const hasDetailed = videoData.summary && videoData.summary.videoOverview;
           if (videoData.summaryStatus === 'completed' && hasDetailed) {
@@ -1225,10 +1231,11 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
             </View>
           )}
 
-          {/* Dynamic Progress Card (shown only while initial transcript is being fetched) */}
+          {/* Dynamic Progress Card (shown while initial summary/transcript is being generated) */}
           {!transcript && status !== 'completed' && status !== 'transcript_unavailable' && (
             <SummaryProgressCard
               status={status}
+              transcriptStatus={transcriptStatus}
               themeColor={domainMeta.themeColor}
               onRetry={handleTriggerSummary}
               errorMessage={statusMessage}

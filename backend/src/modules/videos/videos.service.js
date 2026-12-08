@@ -715,6 +715,40 @@ class VideosService {
       await cache.bumpEpochs(`cache:feed_epoch:${userId}`, 'cache:videos:global_epoch');
     }
 
+    // 5. Gently pre-warm top 3 newest pending videos when BullMQ workers are active (5-min per-user cooldown)
+    const transcriptQueue = (() => {
+      try {
+        return getQueue(QUEUE_NAMES.TRANSCRIPT_INGESTION);
+      } catch {
+        return null;
+      }
+    })();
+    if (transcriptQueue && allChannelIds.length > 0) {
+      const prewarmKey = `cache:sync:prewarm:${userId}`;
+      const recentlyPrewarmed = await cache.getJson(prewarmKey);
+      if (!recentlyPrewarmed) {
+        await cache.setJson(prewarmKey, true, 300);
+        setTimeout(async () => {
+          try {
+            const topPending = await prisma.video.findMany({
+              where: {
+                channelId: { in: allChannelIds },
+                summaryStatus: 'pending',
+              },
+              orderBy: [{ publishedAt: 'desc' }, { id: 'desc' }],
+              take: 3,
+              select: { videoId: true },
+            });
+            for (const item of topPending) {
+              await this.requestSummarization(item.videoId).catch(() => {});
+            }
+          } catch (err) {
+            console.warn('[VideosService] Top-feed prewarm note:', err.message);
+          }
+        }, 500);
+      }
+    }
+
     return {
       channelsSynced: immediateChannels.length,
       totalChannels: allChannelIds.length,

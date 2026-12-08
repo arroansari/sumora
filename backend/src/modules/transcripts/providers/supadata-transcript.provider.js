@@ -4,7 +4,7 @@ const { BaseTranscriptProvider, TranscriptUnavailableError } = require('../trans
 const config = require('../../../config');
 
 const supadataHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 64 });
-const SUPADATA_TIMEOUT_MS = parseInt(process.env.TRANSCRIPT_SUPADATA_TIMEOUT_MS, 10) || 8000;
+const SUPADATA_TIMEOUT_MS = parseInt(process.env.TRANSCRIPT_SUPADATA_TIMEOUT_MS, 10) || 4000;
 
 class SupadataTranscriptProvider extends BaseTranscriptProvider {
   constructor(apiKey = config.supadata?.apiKey) {

@@ -11,7 +11,7 @@ function withTimeout(promise, ms, label) {
 }
 
 class GeminiProvider extends BaseAIProvider {
-  constructor(apiKeyOrList = config.ai.geminiApiKeys?.length ? config.ai.geminiApiKeys : config.ai.geminiApiKey, modelName = 'gemini-3.1-flash-lite') {
+  constructor(apiKeyOrList = config.ai.geminiApiKeys?.length ? config.ai.geminiApiKeys : config.ai.geminiApiKey, modelName = 'gemini-3.5-flash-lite') {
     super();
     const rawKeys = Array.isArray(apiKeyOrList) ? apiKeyOrList : [apiKeyOrList];
     this.apiKeys = rawKeys.map((k) => (typeof k === 'string' ? k.trim() : '')).filter(Boolean);
@@ -21,6 +21,11 @@ class GeminiProvider extends BaseAIProvider {
     this._cooldownUntil = new Map();
     this._clients = new Map();
     this._disableThinkingFlag = false;
+    this._modelsWithoutThinking = new Set([
+      'gemini-3.5-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.8-flash',
+    ]);
 
     for (const key of this.apiKeys) {
       this._clients.set(key, new GoogleGenerativeAI(key));
@@ -60,14 +65,14 @@ class GeminiProvider extends BaseAIProvider {
 
     const fallbackModels = [
       this._modelName,
-      'gemini-3.1-flash-lite',
       'gemini-3.5-flash-lite',
       'gemini-flash-lite-latest',
+      'gemini-3.1-flash-lite',
       'gemini-3.8-flash',
     ].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
     const timeoutMs = videoUrl
-      ? config.ai?.videoTimeoutMs || 40000
+      ? config.ai?.videoTimeoutMs || 18000
       : config.ai?.requestTimeoutMs || 10000;
 
     let lastError = null;
@@ -76,15 +81,17 @@ class GeminiProvider extends BaseAIProvider {
     for (const modelToTry of fallbackModels) {
       for (const apiKey of keysToTry) {
         const client = this._clients.get(apiKey);
-        const maxAttempts = keysToTry.length > 1 ? 1 : 2;
+        const maxAttempts = keysToTry.length > 1 ? 2 : 3;
 
         for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+          const useThinkingConfig =
+            !this._disableThinkingFlag && !this._modelsWithoutThinking.has(modelToTry);
           try {
             const generationConfig = {
               responseMimeType: 'application/json',
               temperature: 0.2,
               maxOutputTokens: 1200,
-              ...(!this._disableThinkingFlag ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+              ...(useThinkingConfig ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
             };
 
             const model = client.getGenerativeModel({
@@ -133,10 +140,15 @@ class GeminiProvider extends BaseAIProvider {
             lastError = error;
             const msg = error?.message || '';
 
-            // Auto-recover cleanly if an older model rejects thinkingConfig
-            if (!this._disableThinkingFlag && (msg.includes('thinkingConfig') || msg.includes('thinking_budget'))) {
-              this._disableThinkingFlag = true;
-              continue;
+            // Auto-recover cleanly when a model rejects thinkingConfig or returns 400 invalid argument
+            const isBadArg =
+              msg.includes('thinkingConfig') ||
+              msg.includes('thinking_budget') ||
+              msg.includes('400') ||
+              msg.includes('invalid argument');
+            if (useThinkingConfig && isBadArg) {
+              this._modelsWithoutThinking.add(modelToTry);
+              if (attempt < maxAttempts) continue;
             }
 
             const isRateLimited = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');

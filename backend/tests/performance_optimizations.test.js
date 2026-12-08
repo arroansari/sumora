@@ -379,6 +379,27 @@ async function runTests() {
     videosService._enqueueOrRunPipeline = origEnqueue;
   }
 
+  // Test 9: GeminiProvider auto-recovers when a model rejects thinkingConfig with 400
+  console.log('\nTest 9: GeminiProvider 400 thinkingConfig auto-recovery & default model check');
+  const geminiCompat = new GeminiProvider(['compat-key'], 'gemini-new-test');
+  let compatCalls = 0;
+  geminiCompat._clients.set('compat-key', {
+    getGenerativeModel: ({ generationConfig }) => ({
+      generateContent: async () => {
+        compatCalls += 1;
+        if (generationConfig.thinkingConfig) {
+          throw new Error('[400 Bad Request] Request contains an invalid argument');
+        }
+        return { response: { text: () => JSON.stringify({ recovered: true }) } };
+      },
+    }),
+  });
+  const compatRes = await geminiCompat.generateStructuredJson({ prompt: 'compat-test' });
+  assert.deepStrictEqual(compatRes, { recovered: true });
+  assert.strictEqual(compatCalls, 2);
+  assert.strictEqual(geminiCompat._modelsWithoutThinking.has('gemini-new-test'), true);
+  assert.strictEqual(new GeminiProvider(['k']).modelName, 'gemini-3.5-flash-lite');
+  console.log('  ✅ GeminiProvider 400 thinkingConfig recovery & default model verified.');
   await aiStream.closeStreamSubscriber();
   await prisma.$disconnect();
   await closeRedisClients();

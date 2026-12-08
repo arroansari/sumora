@@ -12,66 +12,89 @@ import { useAppTheme } from '../../../context/ThemeContext';
 
 interface SummaryProgressCardProps {
   status: string;
+  transcriptStatus?: string;
   themeColor?: string;
   onRetry?: () => void;
   errorMessage?: string;
 }
 
-interface StepInfo {
-  id: number;
-  icon: string;
-  title: string;
-  description: string;
+interface StageDef {
+  id: 1 | 2 | 3;
+  label: string;
+  activeText: string;
 }
 
-const STEPS: StepInfo[] = [
-  {
-    id: 1,
-    icon: '🎙️',
-    title: 'Transcribing & Ingesting Stream',
-    description: 'Streaming audio and decoding speech boundaries...',
-  },
-  {
-    id: 2,
-    icon: '⚖️',
-    title: 'Analyzing Timeline & Claims',
-    description: 'Verifying chronological milestones, facts vs allegations...',
-  },
-  {
-    id: 3,
-    icon: '✨',
-    title: 'Synthesizing Takeaways & Deep Dive',
-    description: 'Structuring 60-second takeaways, key moments & insights...',
-  },
-];
+function resolveStage(status: string, transcriptStatus: string, elapsedSeconds: number): {
+  step: 1 | 2 | 3;
+  pct: number;
+  stages: StageDef[];
+} {
+  const isDirectVideo = transcriptStatus === 'transcript_unavailable';
+  const isTranscriptDone = transcriptStatus === 'completed';
+
+  const stages: StageDef[] = [
+    {
+      id: 1,
+      label: 'Captions & Stream',
+      activeText: 'Checking subtitles and audio stream...',
+    },
+    {
+      id: 2,
+      label: isDirectVideo ? 'Direct Video AI' : 'Analyzing Claims',
+      activeText: isDirectVideo
+        ? 'Reading video audio & visuals directly...'
+        : 'Analyzing claims, quotes, and timeline...',
+    },
+    {
+      id: 3,
+      label: 'Building Summary',
+      activeText: 'Formatting key highlights & deep dive...',
+    },
+  ];
+
+  if (status === 'completed') {
+    return { step: 3, pct: 100, stages };
+  }
+
+  if (isTranscriptDone || isDirectVideo) {
+    if (elapsedSeconds >= 8) {
+      return { step: 3, pct: Math.min(92, 74 + Math.min(elapsedSeconds - 8, 9) * 2), stages };
+    }
+    return { step: 2, pct: Math.min(72, 48 + elapsedSeconds * 3), stages };
+  }
+
+  // Initial fetching_transcript / pending stage
+  if (elapsedSeconds >= 10) {
+    return { step: 2, pct: Math.min(68, 42 + Math.min(elapsedSeconds - 10, 13) * 2), stages };
+  }
+  return { step: 1, pct: Math.min(40, 18 + elapsedSeconds * 2), stages };
+}
 
 export const SummaryProgressCard: React.FC<SummaryProgressCardProps> = ({
   status,
-  themeColor = '#10B981',
+  transcriptStatus = 'pending',
+  themeColor = '#6C47FF',
   onRetry,
   errorMessage,
 }) => {
   const { colors } = useAppTheme();
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
-  const [activeStep, setActiveStep] = useState(1);
-  const [displayPercent, setDisplayPercent] = useState(15);
 
-  const progressAnim = useRef(new Animated.Value(0.15)).current;
+  const progressAnim = useRef(new Animated.Value(0.18)).current;
   const pulseAnim = useRef(new Animated.Value(1)).current;
 
-  // Pulse animation for radar badge
   useEffect(() => {
     const pulse = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
-          toValue: 0.3,
-          duration: 800,
+          toValue: 0.35,
+          duration: 750,
           useNativeDriver: true,
           easing: Easing.inOut(Easing.ease),
         }),
         Animated.timing(pulseAnim, {
           toValue: 1,
-          duration: 800,
+          duration: 750,
           useNativeDriver: true,
           easing: Easing.inOut(Easing.ease),
         }),
@@ -81,68 +104,31 @@ export const SummaryProgressCard: React.FC<SummaryProgressCardProps> = ({
     return () => pulse.stop();
   }, [pulseAnim]);
 
-  // Elapsed timer and milestone progression
   useEffect(() => {
-    if (status === 'completed') {
-      setActiveStep(3);
-      setDisplayPercent(100);
-      Animated.timing(progressAnim, {
-        toValue: 1,
-        duration: 400,
-        useNativeDriver: false,
-        easing: Easing.out(Easing.quad),
-      }).start();
+    if (status === 'failed' || status === 'completed') {
       return;
     }
-
-    if (status === 'failed') {
-      return;
-    }
-
+    setElapsedSeconds(0);
     const timer = setInterval(() => {
-      setElapsedSeconds((prev) => {
-        const next = prev + 1;
-
-        // Step 1: 0 - 6s (15% -> 38%)
-        if (next < 7) {
-          setActiveStep(1);
-          const pct = Math.min(38, Math.round(15 + next * 3.8));
-          setDisplayPercent(pct);
-          Animated.timing(progressAnim, {
-            toValue: pct / 100,
-            duration: 900,
-            useNativeDriver: false,
-          }).start();
-        }
-        // Step 2: 7s - 18s (40% -> 74%)
-        else if (next < 19) {
-          setActiveStep(2);
-          const pct = Math.min(74, Math.round(40 + (next - 7) * 3));
-          setDisplayPercent(pct);
-          Animated.timing(progressAnim, {
-            toValue: pct / 100,
-            duration: 900,
-            useNativeDriver: false,
-          }).start();
-        }
-        // Step 3: 19s+ (75% -> 94%)
-        else {
-          setActiveStep(3);
-          const pct = Math.min(94, Math.round(75 + Math.min(next - 18, 19) * 1));
-          setDisplayPercent(pct);
-          Animated.timing(progressAnim, {
-            toValue: pct / 100,
-            duration: 900,
-            useNativeDriver: false,
-          }).start();
-        }
-
-        return next;
-      });
+      setElapsedSeconds((prev) => prev + 1);
     }, 1000);
-
     return () => clearInterval(timer);
-  }, [status, progressAnim]);
+  }, [status]);
+
+  const { step: activeStep, pct: displayPercent, stages } = resolveStage(
+    status,
+    transcriptStatus,
+    elapsedSeconds
+  );
+
+  useEffect(() => {
+    Animated.timing(progressAnim, {
+      toValue: displayPercent / 100,
+      duration: 500,
+      useNativeDriver: false,
+      easing: Easing.out(Easing.quad),
+    }).start();
+  }, [displayPercent, progressAnim]);
 
   const progressBarWidth = progressAnim.interpolate({
     inputRange: [0, 1],
@@ -157,12 +143,12 @@ export const SummaryProgressCard: React.FC<SummaryProgressCardProps> = ({
       <View style={[styles.card, { backgroundColor: colors.surface, borderColor: '#EF4444' }]}>
         <View style={styles.errorHeader}>
           <Text style={styles.errorIcon}>⚠️</Text>
-          <View style={{ flex: 1 }}>
+          <View style={styles.flexOne}>
             <Text style={[styles.cardTitle, { color: '#EF4444' }]}>
-              {isQuotaError ? 'Daily Limit Reached' : 'Distillation Interrupted'}
+              {isQuotaError ? 'Daily Limit Reached' : 'Summary Interrupted'}
             </Text>
             <Text style={[styles.cardSubtitle, { color: colors.textSecondary }]}>
-              {errorMessage || 'The AI summarizer encountered an error while processing this video.'}
+              {errorMessage || 'Temporary AI service slowdown. Tap retry to finish this summary.'}
             </Text>
           </View>
         </View>
@@ -172,132 +158,88 @@ export const SummaryProgressCard: React.FC<SummaryProgressCardProps> = ({
             style={[styles.retryBtn, { backgroundColor: themeColor }]}
             activeOpacity={0.8}
             onPress={onRetry}>
-            <Text style={styles.retryBtnText}>Retry Distillation</Text>
+            <Text style={styles.retryBtnText}>Retry Summary</Text>
           </TouchableOpacity>
         )}
       </View>
     );
   }
 
+  const currentStage = stages.find((s) => s.id === activeStep) || stages[0];
+
   return (
-    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.borderSubtle }]}>
-      {/* Top Header Badge Row */}
+    <View style={[styles.card, { backgroundColor: colors.surface, borderColor: `${themeColor}30` }]}>
       <View style={styles.topRow}>
         <View style={styles.liveIndicatorRow}>
           <Animated.View
-            style={[
-              styles.radarDot,
-              { backgroundColor: themeColor, opacity: pulseAnim },
-            ]}
+            style={[styles.radarDot, { backgroundColor: themeColor, opacity: pulseAnim }]}
           />
-          <Text style={[styles.liveLabel, { color: themeColor }]}>
-            AI DISTILLATION ENGINE
-          </Text>
+          <Text style={[styles.liveLabel, { color: themeColor }]}>SUMMARIZING</Text>
         </View>
 
-        <View style={[styles.percentBadge, { backgroundColor: `${themeColor}15` }]}>
-          <Text style={[styles.percentText, { color: themeColor }]}>{displayPercent}%</Text>
+        <View style={styles.metaBadges}>
+          <Text style={[styles.elapsedPillText, { color: colors.textMuted }]}>
+            {elapsedSeconds}s
+          </Text>
+          <View style={[styles.percentBadge, { backgroundColor: `${themeColor}18` }]}>
+            <Text style={[styles.percentText, { color: themeColor }]}>{displayPercent}%</Text>
+          </View>
         </View>
       </View>
 
-      {/* Progress Bar Container */}
       <View style={[styles.progressBarTrack, { backgroundColor: colors.borderSubtle }]}>
         <Animated.View
           style={[
             styles.progressBarFill,
-            {
-              width: progressBarWidth,
-              backgroundColor: themeColor,
-            },
+            { width: progressBarWidth, backgroundColor: themeColor },
           ]}
         />
       </View>
 
-      {/* Steps List */}
-      <View style={styles.stepsContainer}>
-        {STEPS.map((step, index) => {
-          const isDone = activeStep > step.id;
-          const isCurrent = activeStep === step.id;
-          const isPending = activeStep < step.id;
+      <View style={styles.activeStatusRow}>
+        <ActivityIndicator size="small" color={themeColor} />
+        <View style={styles.flexOne}>
+          <Text style={[styles.activeStageTitle, { color: colors.textPrimary }]}>
+            {currentStage.label}
+          </Text>
+          <Text style={[styles.activeStageDesc, { color: colors.textSecondary }]} numberOfLines={1}>
+            {currentStage.activeText}
+          </Text>
+        </View>
+      </View>
 
+      <View style={[styles.stagePillsRow, { borderTopColor: colors.borderSubtle }]}>
+        {stages.map((s) => {
+          const isDone = activeStep > s.id || status === 'completed';
+          const isCurrent = activeStep === s.id && status !== 'completed';
           return (
-            <View key={step.id} style={styles.stepWrapper}>
-              <View style={styles.stepRow}>
-                {/* Step Node Icon / Check */}
-                <View
-                  style={[
-                    styles.nodeCircle,
-                    isDone && { backgroundColor: themeColor, borderColor: themeColor },
-                    isCurrent && {
-                      backgroundColor: `${themeColor}20`,
-                      borderColor: themeColor,
-                    },
-                    isPending && {
-                      backgroundColor: colors.surfaceSubtle,
-                      borderColor: colors.border,
-                    },
-                  ]}>
-                  {isDone ? (
-                    <Text style={styles.nodeCheck}>✓</Text>
-                  ) : isCurrent ? (
-                    <ActivityIndicator size="small" color={themeColor} />
-                  ) : (
-                    <Text style={[styles.nodeNumber, { color: colors.textMuted }]}>
-                      {step.id}
-                    </Text>
-                  )}
-                </View>
-
-                {/* Step Content */}
-                <View style={styles.stepContent}>
-                  <View style={styles.stepTitleRow}>
-                    <Text style={styles.stepEmoji}>{step.icon}</Text>
-                    <Text
-                      style={[
-                        styles.stepTitle,
-                        {
-                          color: isPending ? colors.textMuted : colors.textPrimary,
-                          fontWeight: isCurrent ? '700' : '600',
-                        },
-                      ]}>
-                      {step.title}
-                    </Text>
-                  </View>
-                  <Text
-                    style={[
-                      styles.stepDesc,
-                      { color: isCurrent ? colors.textSecondary : colors.textMuted },
-                    ]}
-                    numberOfLines={isCurrent ? 2 : 1}>
-                    {step.description}
-                  </Text>
-                </View>
-              </View>
-
-              {/* Vertical Connector Line (between steps) */}
-              {index < STEPS.length - 1 && (
-                <View
-                  style={[
-                    styles.connectorLine,
-                    {
-                      backgroundColor: isDone ? themeColor : colors.borderSubtle,
-                    },
-                  ]}
-                />
-              )}
+            <View
+              key={s.id}
+              style={[
+                styles.stageChip,
+                {
+                  backgroundColor: isCurrent
+                    ? `${themeColor}18`
+                    : isDone
+                    ? `${themeColor}10`
+                    : colors.surfaceSubtle,
+                  borderColor: isCurrent ? `${themeColor}55` : 'transparent',
+                },
+              ]}>
+              <Text
+                style={[
+                  styles.stageChipText,
+                  {
+                    color: isDone || isCurrent ? themeColor : colors.textMuted,
+                    fontWeight: isCurrent ? '700' : '600',
+                  },
+                ]}
+                numberOfLines={1}>
+                {isDone ? `✓ ${s.label}` : s.label}
+              </Text>
             </View>
           );
         })}
-      </View>
-
-      {/* Bottom Footer with Elapsed Time & Assurance */}
-      <View style={[styles.footerRow, { borderTopColor: colors.borderSubtle }]}>
-        <Text style={[styles.footerElapsed, { color: colors.textSecondary }]}>
-          ⏱️ Elapsed: {elapsedSeconds}s • Grounded in Video Audio
-        </Text>
-        <Text style={[styles.footerSub, { color: colors.textMuted }]}>
-          Zero hallucinations • Multimodal fact verification
-        </Text>
       </View>
     </View>
   );
@@ -305,21 +247,24 @@ export const SummaryProgressCard: React.FC<SummaryProgressCardProps> = ({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
-    padding: 18,
-    marginBottom: 20,
+    padding: 14,
+    marginBottom: 16,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
+    shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.05,
-    shadowRadius: 10,
-    elevation: 3,
+    shadowRadius: 8,
+    elevation: 2,
+  },
+  flexOne: {
+    flex: 1,
   },
   topRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginBottom: 12,
+    marginBottom: 10,
   },
   liveIndicatorRow: {
     flexDirection: 'row',
@@ -329,121 +274,93 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    marginRight: 8,
+    marginRight: 7,
   },
   liveLabel: {
     fontSize: 11,
     fontWeight: '800',
-    letterSpacing: 0.8,
+    letterSpacing: 0.9,
+  },
+  metaBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  elapsedPillText: {
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   percentBadge: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 12,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
   },
   percentText: {
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '800',
   },
   progressBarTrack: {
-    height: 6,
+    height: 5,
     borderRadius: 3,
     overflow: 'hidden',
-    marginBottom: 18,
+    marginBottom: 12,
   },
   progressBarFill: {
     height: '100%',
     borderRadius: 3,
   },
-  stepsContainer: {
-    marginBottom: 8,
-  },
-  stepWrapper: {
-    position: 'relative',
-  },
-  stepRow: {
+  activeStatusRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
-    marginBottom: 14,
-  },
-  nodeCircle: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 1.5,
     alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-    marginTop: 2,
+    gap: 10,
+    marginBottom: 12,
   },
-  nodeCheck: {
-    color: '#FFFFFF',
-    fontSize: 13,
-    fontWeight: '800',
-  },
-  nodeNumber: {
-    fontSize: 12,
+  activeStageTitle: {
+    fontSize: 14,
     fontWeight: '700',
-  },
-  stepContent: {
-    flex: 1,
-  },
-  stepTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     marginBottom: 2,
   },
-  stepEmoji: {
-    fontSize: 13,
-    marginRight: 6,
-  },
-  stepTitle: {
-    fontSize: 14,
-  },
-  stepDesc: {
+  activeStageDesc: {
     fontSize: 12,
-    lineHeight: 16,
   },
-  connectorLine: {
-    position: 'absolute',
-    left: 13,
-    top: 30,
-    width: 2,
-    height: 14,
-  },
-  footerRow: {
+  stagePillsRow: {
+    flexDirection: 'row',
+    gap: 6,
     borderTopWidth: 1,
     paddingTop: 10,
-    marginTop: 4,
   },
-  footerElapsed: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 2,
+  stageChip: {
+    flex: 1,
+    paddingVertical: 6,
+    paddingHorizontal: 6,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  footerSub: {
-    fontSize: 11,
+  stageChipText: {
+    fontSize: 10.5,
   },
   errorHeader: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   errorIcon: {
-    fontSize: 28,
-    marginRight: 12,
+    fontSize: 26,
+    marginRight: 10,
   },
   cardTitle: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '700',
-    marginBottom: 4,
+    marginBottom: 3,
   },
   cardSubtitle: {
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: 12.5,
+    lineHeight: 17,
   },
   retryBtn: {
-    paddingVertical: 12,
+    paddingVertical: 11,
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
