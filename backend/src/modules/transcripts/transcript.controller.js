@@ -1,6 +1,6 @@
 const transcriptService = require('./transcript.service');
 const prisma = require('../../config/db');
-const inlinePipeline = require('../pipeline/inline-pipeline.service');
+const videosService = require('../videos/videos.service');
 
 class TranscriptController {
   async getTranscript(req, res, next) {
@@ -39,22 +39,45 @@ class TranscriptController {
         });
       }
 
+      const video = await prisma.video.findUnique({
+        where: { videoId },
+        include: { transcript: { select: { status: true } } },
+      });
+
+      if (!video) {
+        return res.status(404).json({
+          error: 'NotFound',
+          message: 'Video not found',
+        });
+      }
+
+      if (video.transcript?.status === 'completed') {
+        const authorizedSource = await prisma.trackedSource.findFirst({
+          where: {
+            userId: req.user.id,
+            OR: [
+              { platform: 'youtube', sourceId: video.channelId },
+              { platform: 'custom_import', sourceId: videoId },
+            ],
+          },
+          select: { id: true },
+        });
+        if (!authorizedSource) {
+          return res.status(403).json({
+            error: 'Forbidden',
+            message: 'You must track this channel or import the video to replace an existing transcript.',
+          });
+        }
+      }
+
       const result = await transcriptService.submitUserTranscript(videoId, {
         text,
         srt,
         language,
       });
 
-      // Automatically trigger summarization now that transcript is persisted
-      const video = await prisma.video.findUnique({ where: { videoId } });
-      if (video) {
-        inlinePipeline.fireAndForget({
-          videoId,
-          channelId: video.channelId,
-          title: video.title,
-          videoUrl: video.videoUrl,
-        });
-      }
+      // Automatically trigger summarization via BullMQ queue (with inline fallback)
+      await videosService.requestSummarization(videoId).catch(() => {});
 
       res.status(201).json({
         success: true,

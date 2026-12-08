@@ -27,7 +27,12 @@ import { SpaceIcon } from '../../components/atoms/SpaceIcon';
 import { SummaryProgressCard } from './components/SummaryProgressCard';
 import { devanagariToHinglish, isDevanagariText } from '../../utils/transliterate';
 
-const READ_VIDEOS_KEY = 'sumora:read_video_ids';
+const READ_KEY_BY_SPACE: Record<SpaceType, string> = {
+  YOUTUBE: 'sumora:read_video_ids',
+  REDDIT: 'sumora:read_reddit_ids',
+  TMDB: 'sumora:read_cinema_ids',
+  OPEN_LIBRARY: 'sumora:read_book_ids',
+};
 const TRANSCRIPT_BATCH_SIZE = 80;
 
 type Props = NativeStackScreenProps<RootStackParamList, 'SummaryDetail'>;
@@ -248,20 +253,22 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
     [handleOpenTimestamp]
   );
 
+  const readStorageKey = READ_KEY_BY_SPACE[activeSpace] || READ_KEY_BY_SPACE.YOUTUBE;
+
   useEffect(() => {
     async function checkCompleted() {
       try {
-        const stored = await AsyncStorage.getItem(READ_VIDEOS_KEY);
+        const stored = await AsyncStorage.getItem(readStorageKey);
         if (stored) {
           const list: string[] = JSON.parse(stored);
-          if (list.includes(videoId)) {
-            setIsCompleted(true);
-          }
+          setIsCompleted(list.includes(videoId));
+        } else {
+          setIsCompleted(false);
         }
       } catch {}
     }
     checkCompleted();
-  }, [videoId]);
+  }, [videoId, readStorageKey]);
 
   const handleConfirmComplete = useCallback(() => {
     const itemLabel =
@@ -283,11 +290,11 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
           style: 'destructive',
           onPress: async () => {
             try {
-              const stored = await AsyncStorage.getItem(READ_VIDEOS_KEY);
+              const stored = await AsyncStorage.getItem(readStorageKey);
               const readIds: string[] = stored ? JSON.parse(stored) : [];
               if (!readIds.includes(videoId)) {
                 readIds.push(videoId);
-                await AsyncStorage.setItem(READ_VIDEOS_KEY, JSON.stringify(readIds));
+                await AsyncStorage.setItem(readStorageKey, JSON.stringify(readIds));
               }
               setIsCompleted(true);
               navigation.goBack();
@@ -298,20 +305,20 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
         },
       ]
     );
-  }, [activeSpace, videoId, navigation]);
+  }, [activeSpace, videoId, readStorageKey, navigation]);
 
   const handleRestoreToFeed = useCallback(async () => {
     try {
-      const stored = await AsyncStorage.getItem(READ_VIDEOS_KEY);
+      const stored = await AsyncStorage.getItem(readStorageKey);
       if (stored) {
         const readIds: string[] = JSON.parse(stored);
         const updated = readIds.filter((id) => id !== videoId);
-        await AsyncStorage.setItem(READ_VIDEOS_KEY, JSON.stringify(updated));
+        await AsyncStorage.setItem(readStorageKey, JSON.stringify(updated));
       }
       setIsCompleted(false);
       Alert.alert('Restored', 'This summary has been restored to your active feed.');
     } catch {}
-  }, [videoId]);
+  }, [videoId, readStorageKey]);
 
   const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isPollingActiveRef = useRef(false);
@@ -621,6 +628,13 @@ export const SummaryDetailScreen: React.FC<Props> = ({ route, navigation }) => {
           }
         } catch (err: any) {
           console.warn('[SummaryDetail] YouTube initial load error:', err.message);
+          if (isMounted) {
+            setGenerating(false);
+            setStatus('failed');
+            setStatusMessage(
+              err?.message || 'Unable to load summary. Tap below to retry.'
+            );
+          }
         } finally {
           if (isMounted) setLoading(false);
         }

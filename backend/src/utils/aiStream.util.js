@@ -9,13 +9,27 @@ localBus.setMaxListeners(5000);
 
 let subClient = null;
 let subInitialized = false;
+let readyHookAttached = false;
 
 function ensureSubscriber() {
   if (subInitialized) return;
   if (process.env.NODE_ENV === 'test' && process.env.ENABLE_REDIS_STREAM_IN_TEST !== 'true') {
     return;
   }
-  if (!isRedisReady()) return;
+  if (!isRedisReady()) {
+    if (!readyHookAttached) {
+      readyHookAttached = true;
+      try {
+        getFastRedisClient().once('ready', () => {
+          readyHookAttached = false;
+          ensureSubscriber();
+        });
+      } catch {
+        readyHookAttached = false;
+      }
+    }
+    return;
+  }
 
   subInitialized = true;
   try {

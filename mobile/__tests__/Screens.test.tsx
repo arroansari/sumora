@@ -15,7 +15,9 @@ jest.mock('../src/services/api', () => {
   return {
     ...actual,
     videosApi: {
-      getFeed: jest.fn(() => Promise.resolve({ videos: [], pagination: { totalPages: 1 } })),
+      getFeed: jest.fn(() =>
+        Promise.resolve({ videos: [], totalPages: 1, nextCursor: null, hasMore: false })
+      ),
       getVideo: jest.fn((id) =>
         Promise.resolve({
           id,
@@ -34,7 +36,15 @@ jest.mock('../src/services/api', () => {
           },
         })
       ),
+      getSummaryStatus: jest.fn(() => Promise.resolve({ status: 'completed' })),
       triggerSummarize: jest.fn(() => Promise.resolve({ success: true })),
+    },
+    sourcesApi: {
+      list: jest.fn(() => Promise.resolve([])),
+    },
+    notificationsApi: {
+      registerDevice: jest.fn(() => Promise.resolve({})),
+      unregisterDevice: jest.fn(() => Promise.resolve({})),
     },
     redditApi: {
       getFeed: jest.fn(() => Promise.resolve({ posts: [], pagination: { totalPages: 1 } })),

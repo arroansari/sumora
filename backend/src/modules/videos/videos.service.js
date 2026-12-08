@@ -285,8 +285,9 @@ class VideosService {
   /**
    * Retrieves full structured summary for a video.
    * @param {string} videoId
+   * @param {string|null} [userId]
    */
-  async getSummary(videoId) {
+  async getSummary(videoId, userId = null) {
     const video = await prisma.video.findUnique({
       where: { videoId },
       include: {
@@ -298,7 +299,7 @@ class VideosService {
     });
 
     if (!video) {
-      if (/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+      if (userId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
         try {
           return await this.importVideoByUrl(userId, { url: videoId });
         } catch (importErr) {
@@ -323,17 +324,25 @@ class VideosService {
   /**
    * Retrieves the current processing status of a video summary.
    * @param {string} videoId
+   * @param {string|null} [userId]
    */
-  async getSummaryStatus(videoId) {
+  async getSummaryStatus(videoId, userId = null) {
     const video = await prisma.video.findUnique({
       where: { videoId },
       select: { videoId: true, summaryStatus: true, transcriptStatus: true, updatedAt: true },
     });
 
     if (!video) {
-      if (/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+      if (userId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
         try {
-          return await this.importVideoByUrl(userId, { url: videoId });
+          const imported = await this.importVideoByUrl(userId, { url: videoId });
+          return {
+            videoId: imported.videoId,
+            status: imported.summaryStatus || 'processing',
+            transcriptStatus: imported.transcriptStatus || 'pending',
+            message: 'Your video summary is being prepared.',
+            updatedAt: imported.updatedAt || new Date(),
+          };
         } catch (importErr) {
           console.warn(`[VideosService] Auto-import fallback failed for ${videoId}:`, importErr.message);
         }
@@ -682,33 +691,52 @@ class VideosService {
         const uploads = await youTubeService.getChannelUploads(channelId, accessToken, 3);
         if (uploads.length > 0) {
           const { createdCount } = await batchUpsertVideos(uploads);
-          newVideosCount += createdCount;
-          return { upserted: uploads.length };
+          return { createdCount, upserted: uploads.length };
         }
       }
 
       // Fallback: WebSub RSS feed parser (indexes videos without triggering expensive AI batch summarization)
-      return webSubService.backfillChannelFeed(channelId, { triggerPipeline: false });
+      const res = await webSubService.backfillChannelFeed(channelId, { triggerPipeline: false });
+      return { createdCount: res?.upserted || 0, upserted: res?.upserted || 0 };
     };
 
     for (let i = 0; i < immediateChannels.length; i += batchSize) {
       const batch = immediateChannels.slice(i, i + batchSize);
-      await Promise.allSettled(batch.map((channelId) => processChannel(channelId)));
+      const results = await Promise.allSettled(batch.map((channelId) => processChannel(channelId)));
+      for (const r of results) {
+        if (r.status === 'fulfilled' && r.value?.createdCount) {
+          newVideosCount += r.value.createdCount;
+        }
+      }
     }
 
-    // 4. Sync remaining channels in non-blocking background batches
+    // 4. Sync remaining channels in non-blocking background batches (guarded by per-user 2-min cooldown)
     const remainingChannels = nonPriorityChannels.slice(10);
     if (remainingChannels.length > 0) {
-      setTimeout(async () => {
-        try {
-          for (let i = 0; i < remainingChannels.length; i += batchSize) {
-            const batch = remainingChannels.slice(i, i + batchSize);
-            await Promise.allSettled(batch.map((channelId) => processChannel(channelId)));
+      const cooldownKey = `cache:sync:bg_cooldown:${userId}`;
+      const recentlySynced = await cache.getJson(cooldownKey);
+      if (!recentlySynced) {
+        await cache.setJson(cooldownKey, true, 120);
+        setTimeout(async () => {
+          let bgUpserted = 0;
+          try {
+            for (let i = 0; i < remainingChannels.length; i += batchSize) {
+              const batch = remainingChannels.slice(i, i + batchSize);
+              const results = await Promise.allSettled(batch.map((channelId) => processChannel(channelId)));
+              for (const r of results) {
+                if (r.status === 'fulfilled' && r.value?.createdCount) {
+                  bgUpserted += r.value.createdCount;
+                }
+              }
+            }
+            if (bgUpserted > 0) {
+              await cache.bumpEpochs(`cache:feed_epoch:${userId}`, 'cache:videos:global_epoch');
+            }
+          } catch (err) {
+            console.warn('[VideosService] Background sync pass note:', err.message);
           }
-        } catch (err) {
-          console.warn('[VideosService] Background sync pass note:', err.message);
-        }
-      }, 1000);
+        }, 1000);
+      }
     }
 
     if (newVideosCount > 0) {

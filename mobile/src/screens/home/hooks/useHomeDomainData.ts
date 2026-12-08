@@ -80,6 +80,14 @@ export function useHomeDomainData({ navigation, activeSpace }: UseHomeDomainData
   const lastFetchedRef = useRef<Record<string, number>>({});
   const loadedSpacesRef = useRef<Set<string>>(new Set());
 
+  // Keyset cursor pagination state for YouTube feed
+  const [loadingMoreVideos, setLoadingMoreVideos] = useState<boolean>(false);
+  const [hasMoreVideos, setHasMoreVideos] = useState<boolean>(false);
+  const nextCursorRef = useRef<string | null>(null);
+  const hasMoreRef = useRef<boolean>(false);
+  const loadingMoreRef = useRef<boolean>(false);
+  const youtubeFeedEpochRef = useRef<number>(0);
+
   // Load user storage across all 4 domains cleanly (only updates state when raw value changes)
   const loadStoredData = useCallback(async () => {
     try {
@@ -158,17 +166,28 @@ export function useHomeDomainData({ navigation, activeSpace }: UseHomeDomainData
     }
   }, []);
 
+  const applyYouTubeFirstPage = useCallback((res: { videos?: VideoItem[]; nextCursor?: string | null; hasMore?: boolean }) => {
+    if (res?.videos) {
+      setVideos(res.videos);
+    }
+    const cursor = res?.nextCursor ?? null;
+    const more = Boolean(res?.hasMore && cursor);
+    nextCursorRef.current = cursor;
+    hasMoreRef.current = more;
+    setHasMoreVideos(more);
+  }, []);
+
   // Fetch YouTube feed
   const loadYouTubeFeed = useCallback(async (showSpinner = false) => {
     if (showSpinner) setLoading(true);
+    const epoch = ++youtubeFeedEpochRef.current;
     try {
       const [res, sources] = await Promise.all([
-        videosApi.getFeed(1, 40),
+        videosApi.getFeed(1, 40, { cursor: 'start' }),
         sourcesApi.list({ platform: 'youtube' }).catch(() => null),
       ]);
-      if (res?.videos) {
-        setVideos(res.videos);
-      }
+      if (epoch !== youtubeFeedEpochRef.current) return;
+      applyYouTubeFirstPage(res);
       if (Array.isArray(sources)) {
         setTrackedYouTubeChannels(sources);
         const map: Record<string, string> = {};
@@ -189,6 +208,39 @@ export function useHomeDomainData({ navigation, activeSpace }: UseHomeDomainData
       console.warn('[HomeScreen] Could not fetch YouTube feed:', err);
     } finally {
       setLoading(false);
+    }
+  }, [applyYouTubeFirstPage]);
+
+  // Load older YouTube feed pages via keyset cursor
+  const loadMoreVideos = useCallback(async () => {
+    if (loadingMoreRef.current || !hasMoreRef.current || !nextCursorRef.current) {
+      return;
+    }
+    const epoch = youtubeFeedEpochRef.current;
+    const cursor = nextCursorRef.current;
+    loadingMoreRef.current = true;
+    setLoadingMoreVideos(true);
+    try {
+      const res = await videosApi.getFeed(1, 40, { cursor });
+      if (epoch !== youtubeFeedEpochRef.current) return;
+
+      if (Array.isArray(res?.videos) && res.videos.length > 0) {
+        setVideos((prev) => {
+          const seen = new Set(prev.map((v) => v.videoId));
+          const additions = res.videos.filter((v) => !seen.has(v.videoId));
+          return additions.length > 0 ? [...prev, ...additions] : prev;
+        });
+      }
+      const nextCursor = res?.nextCursor ?? null;
+      const more = Boolean(res?.hasMore && nextCursor);
+      nextCursorRef.current = nextCursor;
+      hasMoreRef.current = more;
+      setHasMoreVideos(more);
+    } catch (err) {
+      console.warn('[HomeScreen] Could not load more videos:', err);
+    } finally {
+      loadingMoreRef.current = false;
+      setLoadingMoreVideos(false);
     }
   }, []);
 
@@ -296,14 +348,16 @@ export function useHomeDomainData({ navigation, activeSpace }: UseHomeDomainData
   // YouTube Refresh
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
+    const epoch = ++youtubeFeedEpochRef.current;
     try {
       const favList = Array.from(favoriteChannelIds);
       await videosApi.syncFeed(favList).catch(() => {});
       const [res, sources] = await Promise.all([
-        videosApi.getFeed(1, 40),
+        videosApi.getFeed(1, 40, { cursor: 'start' }),
         sourcesApi.list({ platform: 'youtube' }).catch(() => null),
       ]);
-      if (res?.videos) setVideos(res.videos);
+      if (epoch !== youtubeFeedEpochRef.current) return;
+      applyYouTubeFirstPage(res);
       if (Array.isArray(sources)) setTrackedYouTubeChannels(sources);
       lastFetchedRef.current.YOUTUBE = Date.now();
       await loadStoredData();
@@ -312,7 +366,7 @@ export function useHomeDomainData({ navigation, activeSpace }: UseHomeDomainData
     } finally {
       setRefreshing(false);
     }
-  }, [favoriteChannelIds, loadStoredData]);
+  }, [favoriteChannelIds, loadStoredData, applyYouTubeFirstPage]);
 
   // YouTube Actions
   const handleReadSummary = useCallback(
@@ -376,7 +430,13 @@ export function useHomeDomainData({ navigation, activeSpace }: UseHomeDomainData
   const handleCopyTakeaways = useCallback((item: VideoItem) => {
     const rawTakeaways = item.summary?.keyPoints || [];
     const text = rawTakeaways.map((p, i) => `${i + 1}. ${p}`).join('\n');
-    Alert.alert('Takeaways Copied', text || 'No takeaways available to copy.');
+    if (!text) {
+      Alert.alert('No Takeaways Yet', 'Open this summary to generate takeaways first.');
+      return;
+    }
+    Share.share({
+      message: `${item.title}\n\n${text}`,
+    }).catch(() => {});
   }, []);
 
   const handleShareVideo = useCallback((item: VideoItem) => {
@@ -442,7 +502,10 @@ export function useHomeDomainData({ navigation, activeSpace }: UseHomeDomainData
 
   const handleCopyRedditTakeaways = useCallback((item: RedditPostItem) => {
     const bullets = (item.summary as any)?.takeaways || item.summary?.keyTakeaways || [];
-    Alert.alert('Debate Takeaways Copied', bullets.join('\n\n') || item.title);
+    const text = bullets.join('\n\n') || item.title;
+    Share.share({
+      message: `${item.title}\n\n${text}`,
+    }).catch(() => {});
   }, []);
 
   const handleToggleRedditBookmark = useCallback(async (postId: string) => {
@@ -803,6 +866,9 @@ export function useHomeDomainData({ navigation, activeSpace }: UseHomeDomainData
     videos,
     loading,
     refreshing,
+    loadingMoreVideos,
+    hasMoreVideos,
+    loadMoreVideos,
     activeTab,
     setActiveTab,
     selectedChannelId,
