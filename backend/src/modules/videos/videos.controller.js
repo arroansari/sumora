@@ -59,7 +59,7 @@ class VideosController {
   async getSummary(req, res, next) {
     try {
       const { videoId } = req.params;
-      const result = await videosService.getSummary(videoId);
+      const result = await videosService.getSummary(videoId, req.user?.id || null);
       res.status(200).json({
         success: true,
         data: result,
@@ -72,7 +72,7 @@ class VideosController {
   async getSummaryStatus(req, res, next) {
     try {
       const { videoId } = req.params;
-      const result = await videosService.getSummaryStatus(videoId);
+      const result = await videosService.getSummaryStatus(videoId, req.user?.id || null);
       res.status(200).json({
         success: true,
         data: result,

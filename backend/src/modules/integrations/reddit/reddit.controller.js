@@ -2,6 +2,15 @@ const redditService = require('./reddit.service');
 const { verifyOAuthState } = require('../../../utils/oauth.util');
 const prisma = require('../../../config/db');
 
+function escapeHtml(value) {
+  return String(value ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 class RedditController {
   async getFeed(req, res, next) {
     try {
@@ -117,7 +126,7 @@ class RedditController {
    */
   getConnectUrl(req, res, next) {
     try {
-      const userId = req.user?.id || req.query.userId || null;
+      const userId = req.user?.id || null;
       const result = redditService.getConnectUrl(userId);
       if (req.headers.accept?.includes('text/html') && !req.xhr) {
         return res.redirect(result.url);
@@ -163,7 +172,7 @@ class RedditController {
             <body>
               <div class="card">
                 <h1>Connection Failed</h1>
-                <p>${errorMsg}</p>
+                <p>${escapeHtml(errorMsg)}</p>
                 <a class="btn" href="sumora://oauth/callback?success=false&platform=reddit&error=${encodeURIComponent(oauthError)}">Return to Sumora</a>
               </div>
             </body>
@@ -243,7 +252,7 @@ class RedditController {
             <div class="card">
               <div class="badge">r/</div>
               <h1>Reddit Connected!</h1>
-              <p>Your Reddit account (u/${result.profile.name}) has been connected. Imported ${result.importedSubredditsCount} subscribed subreddits into Sumora.</p>
+              <p>Your Reddit account (u/${escapeHtml(result.profile.name)}) has been connected. Imported ${Number(result.importedSubredditsCount) || 0} subscribed subreddits into Sumora.</p>
               <a class="btn" href="sumora://oauth/callback?success=true&platform=reddit">Open Sumora App</a>
             </div>
           </body>
@@ -260,7 +269,7 @@ class RedditController {
           <html>
           <body style="font-family: sans-serif; background: #0B0F19; color: #fff; text-align: center; padding: 40px;">
             <h2 style="color: #EF4444;">Connection Error</h2>
-            <p style="color: #94A3B8;">${error.message}</p>
+            <p style="color: #94A3B8;">${escapeHtml(error.message)}</p>
             <a style="color: #FF4500;" href="sumora://oauth/callback?success=false&platform=reddit&error=${encodeURIComponent(error.message)}">Return to App</a>
           </body>
           </html>

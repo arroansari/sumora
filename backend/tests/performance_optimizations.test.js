@@ -379,6 +379,111 @@ async function runTests() {
     videosService._enqueueOrRunPipeline = origEnqueue;
   }
 
+  // Test 9: WorkerManager._checkRedisAvailable connects cleanly when Redis is up
+  console.log('\nTest 9: WorkerManager Redis probe & getSummary/getSummaryStatus null-safe fallback');
+  const workerManager = require('../src/jobs/worker.manager');
+  const redisProbeResult = await workerManager._checkRedisAvailable();
+  if (isRedisReady()) {
+    assert.strictEqual(redisProbeResult, true, 'WorkerManager._checkRedisAvailable must return true when Redis is reachable');
+  } else {
+    assert.strictEqual(typeof redisProbeResult, 'boolean');
+  }
+
+  const origFindStatus = prisma.video.findUnique.bind(prisma.video);
+  try {
+    prisma.video.findUnique = async () => null;
+    for (const fn of [
+      () => videosService.getSummary('nonExistentId', null),
+      () => videosService.getSummaryStatus('nonExistentId', null),
+    ]) {
+      let err404 = null;
+      try {
+        await fn();
+      } catch (e) {
+        err404 = e;
+      }
+      assert.ok(err404 && err404.status === 404, 'Must cleanly throw 404 without ReferenceError');
+    }
+    console.log('  ✅ WorkerManager Redis probe & getSummary/getSummaryStatus verified.');
+  } finally {
+    prisma.video.findUnique = origFindStatus;
+  }
+
+  // Test 10: Aligned 50-source cap & transcript submission ownership guard
+  console.log('\nTest 10: Channel 50-source cap & submitTranscript authorization guard');
+  const sourcesService = require('../src/modules/sources/sources.service');
+  const transcriptController = require('../src/modules/transcripts/transcript.controller');
+  const origTrackedCount = prisma.trackedSource.count.bind(prisma.trackedSource);
+  const origTrackedFindUnique = prisma.trackedSource.findUnique.bind(prisma.trackedSource);
+  const origTrackedFindFirst = prisma.trackedSource.findFirst.bind(prisma.trackedSource);
+  const origTrackedUpsert = prisma.trackedSource.upsert.bind(prisma.trackedSource);
+  const origVideoFindUnique10 = prisma.video.findUnique.bind(prisma.video);
+  try {
+    prisma.trackedSource.findUnique = async () => null;
+    prisma.trackedSource.count = async () => 20;
+    prisma.trackedSource.upsert = async ({ create }) => ({ id: 'src-21', ...create });
+    const added21 = await sourcesService.addTrackedSource('user-cap-test', {
+      platform: 'youtube',
+      sourceId: 'UCtest21',
+      sourceName: 'Test Channel 21',
+    });
+    assert.strictEqual(added21.id, 'src-21', 'Should allow >15 sources up to 50 cap');
+
+    prisma.trackedSource.count = async () => 50;
+    let capErr = null;
+    try {
+      await sourcesService.addTrackedSource('user-cap-test', {
+        platform: 'youtube',
+        sourceId: 'UCtest51',
+        sourceName: 'Test Channel 51',
+      });
+    } catch (e) {
+      capErr = e;
+    }
+    assert.ok(capErr && capErr.status === 400 && capErr.message.includes('50'), 'Must enforce 50 cap cleanly');
+
+    let statusCode = 0;
+    let payloadBody = null;
+    const mockRes = {
+      status(code) {
+        statusCode = code;
+        return this;
+      },
+      json(body) {
+        payloadBody = body;
+        return this;
+      },
+    };
+    prisma.video.findUnique = async () => null;
+    await transcriptController.submitTranscript(
+      { params: { videoId: 'missingVid1' }, body: { text: 'hello transcript' }, user: { id: 'u1' } },
+      mockRes,
+      (err) => { throw err; }
+    );
+    assert.strictEqual(statusCode, 404);
+
+    prisma.video.findUnique = async () => ({
+      videoId: 'completedVid',
+      channelId: 'UCowner',
+      transcript: { status: 'completed' },
+    });
+    prisma.trackedSource.findFirst = async () => null;
+    await transcriptController.submitTranscript(
+      { params: { videoId: 'completedVid' }, body: { text: 'poison attempt' }, user: { id: 'u-other' } },
+      mockRes,
+      (err) => { throw err; }
+    );
+    assert.strictEqual(statusCode, 403);
+    assert.strictEqual(payloadBody.error, 'Forbidden');
+    console.log('  ✅ 50-source cap & submitTranscript authorization guard verified.');
+  } finally {
+    prisma.trackedSource.count = origTrackedCount;
+    prisma.trackedSource.findUnique = origTrackedFindUnique;
+    prisma.trackedSource.findFirst = origTrackedFindFirst;
+    prisma.trackedSource.upsert = origTrackedUpsert;
+    prisma.video.findUnique = origVideoFindUnique10;
+  }
+
   await aiStream.closeStreamSubscriber();
   await prisma.$disconnect();
   await closeRedisClients();

@@ -1,7 +1,7 @@
 const express = require('express');
 const transcriptController = require('./transcript.controller');
 const { authenticate } = require('../../middlewares/auth.middleware');
-const { transcriptLimiter } = require('../../middlewares/rateLimiter');
+const { transcriptLimiter, summarizeLimiter } = require('../../middlewares/rateLimiter');
 
 const router = express.Router();
 
@@ -15,8 +15,8 @@ router.post('/:videoId/prefetch', authenticate, (req, res, next) =>
   transcriptController.prefetchTranscript(req, res, next)
 );
 
-// POST user-provided transcript fallback
-router.post('/:videoId', authenticate, (req, res, next) =>
+// POST user-provided transcript fallback (consumes daily summarization quota)
+router.post('/:videoId', authenticate, summarizeLimiter, (req, res, next) =>
   transcriptController.submitTranscript(req, res, next)
 );
 

@@ -161,7 +161,11 @@ async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs: nu
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   if (controller && timeoutMs > 0) {
-    timer = setTimeout(() => controller.abort(), timeoutMs);
+    timer = setTimeout(() => {
+      try {
+        controller.abort();
+      } catch {}
+    }, timeoutMs);
   }
 
   try {
@@ -299,8 +303,9 @@ async function request<T>(endpoint: string, options: RequestOptions = {}): Promi
 
     return (data || {}) as T;
   } catch (error: any) {
-    console.warn(`[API] Request failed for ${endpoint}:`, error.message);
-    throw error;
+    const message = error?.message || 'Network request failed';
+    console.warn(`[API] Request failed for ${endpoint}:`, message);
+    throw error instanceof Error ? error : new Error(message);
   }
 }
 

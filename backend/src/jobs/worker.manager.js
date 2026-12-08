@@ -17,39 +17,45 @@ class WorkerManager {
   }
 
   async _checkRedisAvailable() {
-    return new Promise((resolve) => {
-      try {
-        const Redis = require('ioredis');
-        const { connection } = require('./index');
-        const client = new Redis({
-          ...connection,
-          lazyConnect: false,
-          connectTimeout: 2000,
-          maxRetriesPerRequest: 0,
-          retryStrategy: null,
-          enableOfflineQueue: false,
-        });
+    const Redis = require('ioredis');
+    const { connection } = require('./index');
+    let client = null;
+    let timer = null;
 
-        const timer = setTimeout(() => {
-          try { client.disconnect(); } catch {}
-          resolve(false);
-        }, 2500);
+    try {
+      client = new Redis({
+        ...connection,
+        lazyConnect: true,
+        connectTimeout: 2000,
+        maxRetriesPerRequest: 0,
+        retryStrategy: null,
+        enableOfflineQueue: false,
+      });
 
-        client.ping()
-          .then(() => {
-            clearTimeout(timer);
-            try { client.disconnect(); } catch {}
-            resolve(true);
-          })
-          .catch(() => {
-            clearTimeout(timer);
-            try { client.disconnect(); } catch {}
-            resolve(false);
-          });
-      } catch {
-        resolve(false);
+      // Prevent unhandled 'error' event crashes during probe
+      client.on('error', () => {});
+
+      const probePromise = (async () => {
+        await client.connect();
+        const pong = await client.ping();
+        return pong === 'PONG';
+      })();
+
+      const timeoutPromise = new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), 2500);
+      });
+
+      return await Promise.race([probePromise, timeoutPromise]);
+    } catch {
+      return false;
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (client) {
+        try {
+          client.disconnect();
+        } catch {}
       }
-    });
+    }
   }
 
   async startAll() {

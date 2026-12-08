@@ -26,6 +26,8 @@ export interface SnapDeckListProps<T> {
   loadingColor?: string;
   refreshing: boolean;
   onRefresh: () => void;
+  onEndReached?: () => void;
+  loadingMore?: boolean;
   emptyComponent: React.ReactElement;
   styles: ReturnType<typeof createHomeStyles>;
 }
@@ -40,6 +42,8 @@ export function SnapDeckList<T>({
   loadingColor = '#6366F1',
   refreshing,
   onRefresh,
+  onEndReached,
+  loadingMore = false,
   emptyComponent,
   styles,
 }: SnapDeckListProps<T>) {
@@ -160,6 +164,8 @@ export function SnapDeckList<T>({
         removeClippedSubviews={true}
         onScroll={handleScroll}
         scrollEventThrottle={16}
+        onEndReached={onEndReached}
+        onEndReachedThreshold={0.4}
         refreshControl={
           <RefreshControl
             refreshing={refreshing}
@@ -168,6 +174,13 @@ export function SnapDeckList<T>({
           />
         }
       />
+
+      {loadingMore && (
+        <View style={localStyles.loadingMorePill} pointerEvents="none">
+          <ActivityIndicator size="small" color={loadingColor} />
+          <Text style={localStyles.loadingMoreText}>Loading more…</Text>
+        </View>
+      )}
 
       {/* Floating Fast Forward Scroll-To-Top Button */}
       <Animated.View
@@ -206,5 +219,23 @@ const localStyles = StyleSheet.create({
   fullFill: {
     width: '100%',
     height: '100%',
+  },
+  loadingMorePill: {
+    position: 'absolute',
+    alignSelf: 'center',
+    bottom: 24,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(15, 23, 42, 0.86)',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 20,
+    zIndex: 50,
+  },
+  loadingMoreText: {
+    color: '#F8FAFC',
+    fontSize: 12,
+    fontWeight: '600',
   },
 });
