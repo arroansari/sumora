@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../../context/ThemeContext';
 import { FontFamily } from '../../../theme/typography';
 import { TextSummaryStyle } from '../../../services/api';
-import { SUMMARY_STYLE_OPTIONS, MIN_SUMMARY_WORDS, MAX_SUMMARY_CHARS } from '../spaceCatalog';
+import { SUMMARY_STYLE_OPTIONS, MIN_SUMMARY_WORDS, MAX_SUMMARY_CHARS, countWords } from '../spaceCatalog';
 
 interface TextEditorModalProps {
   visible: boolean;
@@ -42,13 +42,14 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
   const accent = isDark ? '#38BDF8' : '#0284C7';
   const accentSoft = isDark ? 'rgba(56, 189, 248, 0.18)' : '#E0F2FE';
 
-  const trimmed = value.trim();
-  const words = trimmed ? trimmed.split(/\s+/).length : 0;
+  const words = useMemo(() => (visible ? countWords(value) : 0), [visible, value]);
   const chars = value.length;
   const overLimit = chars > MAX_SUMMARY_CHARS;
   const underMinWords = words < MIN_SUMMARY_WORDS;
   const wordsNeeded = Math.max(0, MIN_SUMMARY_WORDS - words);
   const canSubmit = !submitting && !overLimit && !underMinWords;
+
+  if (!visible) return null;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>

@@ -1,5 +1,7 @@
+const crypto = require('crypto');
 const axios = require('axios');
 const aiService = require('./ai.service');
+const cache = require('../../utils/cache.util');
 const config = require('../../config');
 
 const VALID_STYLES = ['tldr', 'bullets', 'actions', 'eli5'];
@@ -9,7 +11,22 @@ const CHUNK_TARGET_CHARS = 95000;
 const MIN_INPUT_CHARS = 20;
 const MIN_INPUT_WORDS = 100;
 const MAX_FETCH_BYTES = 2 * 1024 * 1024;
+const MAX_HTML_PARSE_CHARS = 1200000;
 const FETCH_TIMEOUT_MS = 8000;
+const ARTICLE_CACHE_TTL_SEC = 900;   // 15 minutes
+const SUMMARY_CACHE_TTL_SEC = 1800;  // 30 minutes
+const MAX_CHUNK_CONCURRENCY = 3;
+
+// Pre-compiled regexes for HTML extraction
+const RE_TITLE = /<title[^>]*>([\s\S]*?)<\/title>/i;
+const RE_STRIP_BLOCKS = /<(script|style|noscript|svg|nav|footer)[\s\S]*?<\/\1>|<!--[\s\S]*?-->/gi;
+const RE_BLOCK_END = /<\/(p|div|h[1-6]|li|br|tr|section|article)>/gi;
+const RE_TAGS = /<[^>]+>/g;
+const RE_SPACES = /[ \t\r]+/g;
+const RE_NEWLINES = /\n\s*\n+/g;
+const RE_SENTENCE_SPLIT = /(?<=[.!?])\s+|\n+/;
+const RE_ACTION_HINT =
+  /\b(need|must|should|will|action|todo|next|deadline|by\s+[A-Z]|assign|update|verify|finalize|launch)\b/i;
 
 const STYLE_INSTRUCTIONS = {
   tldr: 'Produce a crisp 2-3 sentence executive summary in "overview" and 2-3 tight key points in "bullets". Keep "actionItems" empty unless tasks are explicitly mentioned.',
@@ -17,6 +34,52 @@ const STYLE_INSTRUCTIONS = {
   actions: 'Focus heavily on concrete next steps, decisions, owners, and deadlines. Put a 1-sentence "overview", 2-3 context points in "bullets", and concrete actionable tasks in "actionItems".',
   eli5: 'Explain the core message in very simple, everyday plain language suitable for a beginner. Avoid jargon in "overview" and use 3-4 easy-to-read points in "bullets".',
 };
+
+// Keep-alive HTTP client avoids repeated TCP/TLS setup for article fetches
+const articleHttpClient = axios.create({
+  timeout: FETCH_TIMEOUT_MS,
+  maxContentLength: MAX_FETCH_BYTES,
+  maxRedirects: 4,
+  responseType: 'text',
+  headers: {
+    'User-Agent': 'SumoraBot/1.0 (+https://sumora.app)',
+    Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
+  },
+});
+
+// Coalesce identical concurrent requests to avoid duplicate LLM calls
+const inFlightSummaries = new Map();
+
+/**
+ * Zero-allocation O(n) word counter. Avoids creating a 50k-element array
+ * via split(/\s+/) on large (up to 300k char) pasted texts.
+ */
+function countWords(text) {
+  if (!text) return 0;
+  let count = 0;
+  let inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    // space, tab, LF, VT, FF, CR, NBSP
+    const isWs =
+      code === 32 ||
+      (code >= 9 && code <= 13) ||
+      code === 160;
+    if (!isWs) {
+      if (!inWord) {
+        count++;
+        inWord = true;
+      }
+    } else {
+      inWord = false;
+    }
+  }
+  return count;
+}
+
+function sha256Hex(value) {
+  return crypto.createHash('sha256').update(value).digest('hex');
+}
 
 function isPrivateOrBlockedHost(hostname) {
   const host = (hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
@@ -31,7 +94,6 @@ function isPrivateOrBlockedHost(hostname) {
   ) {
     return true;
   }
-  // IPv4 private / link-local / loopback ranges
   const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
   if (ipv4Match) {
     const [a, b] = [Number(ipv4Match[1]), Number(ipv4Match[2])];
@@ -48,13 +110,20 @@ function validateArticleUrl(rawUrl) {
   try {
     parsed = new URL(rawUrl.trim());
   } catch {
-    throw Object.assign(new Error('Please enter a valid web URL (starting with https:// or http://).'), { statusCode: 400 });
+    throw Object.assign(
+      new Error('Please enter a valid web URL (starting with https:// or http://).'),
+      { statusCode: 400 }
+    );
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw Object.assign(new Error('Only http:// and https:// article URLs are supported.'), { statusCode: 400 });
+    throw Object.assign(new Error('Only http:// and https:// article URLs are supported.'), {
+      statusCode: 400,
+    });
   }
   if (isPrivateOrBlockedHost(parsed.hostname)) {
-    throw Object.assign(new Error('Private or local network URLs cannot be fetched.'), { statusCode: 400 });
+    throw Object.assign(new Error('Private or local network URLs cannot be fetched.'), {
+      statusCode: 400,
+    });
   }
   return parsed.toString();
 }
@@ -74,24 +143,19 @@ function decodeHtmlEntities(text) {
 }
 
 function extractReadableTextFromHtml(html) {
-  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const safeHtml =
+    html.length > MAX_HTML_PARSE_CHARS ? html.slice(0, MAX_HTML_PARSE_CHARS) : html;
+  const titleMatch = safeHtml.match(RE_TITLE);
   const title = titleMatch ? decodeHtmlEntities(titleMatch[1].replace(/\s+/g, ' ').trim()) : '';
 
-  // Remove non-content blocks first
-  const cleaned = html
-    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
-    .replace(/<noscript[\s\S]*?<\/noscript>/gi, ' ')
-    .replace(/<svg[\s\S]*?<\/svg>/gi, ' ')
-    .replace(/<nav[\s\S]*?<\/nav>/gi, ' ')
-    .replace(/<footer[\s\S]*?<\/footer>/gi, ' ')
-    .replace(/<!--[\s\S]*?-->/g, ' ')
-    .replace(/<\/(p|div|h[1-6]|li|br|tr|section|article)>/gi, '\n')
-    .replace(/<[^>]+>/g, ' ');
+  const cleaned = safeHtml
+    .replace(RE_STRIP_BLOCKS, ' ')
+    .replace(RE_BLOCK_END, '\n')
+    .replace(RE_TAGS, ' ');
 
   const text = decodeHtmlEntities(cleaned)
-    .replace(/[ \t\r]+/g, ' ')
-    .replace(/\n\s*\n+/g, '\n')
+    .replace(RE_SPACES, ' ')
+    .replace(RE_NEWLINES, '\n')
     .trim();
 
   return { title, text };
@@ -99,22 +163,23 @@ function extractReadableTextFromHtml(html) {
 
 async function fetchArticleText(rawUrl) {
   const safeUrl = validateArticleUrl(rawUrl);
+  const cacheKey = `cache:article:${sha256Hex(safeUrl)}`;
+  const cachedArticle = await cache.getJson(cacheKey);
+  if (cachedArticle && cachedArticle.text) {
+    return cachedArticle;
+  }
+
   let response;
   try {
-    response = await axios.get(safeUrl, {
-      timeout: FETCH_TIMEOUT_MS,
-      maxContentLength: MAX_FETCH_BYTES,
-      maxRedirects: 4,
-      responseType: 'text',
-      headers: {
-        'User-Agent': 'SumoraBot/1.0 (+https://sumora.app)',
-        Accept: 'text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.5',
-      },
-    });
+    response = await articleHttpClient.get(safeUrl);
   } catch (err) {
     const status = err?.response?.status;
     throw Object.assign(
-      new Error(status ? `Could not fetch article (HTTP ${status}). Try pasting the article text instead.` : 'Could not reach that URL. Check the link or paste the text instead.'),
+      new Error(
+        status
+          ? `Could not fetch article (HTTP ${status}). Try pasting the article text instead.`
+          : 'Could not reach that URL. Check the link or paste the text instead.'
+      ),
       { statusCode: 400 }
     );
   }
@@ -122,38 +187,46 @@ async function fetchArticleText(rawUrl) {
   const contentType = String(response.headers?.['content-type'] || '').toLowerCase();
   const body = typeof response.data === 'string' ? response.data : '';
   if (!body) {
-    throw Object.assign(new Error('That page returned empty content. Try pasting the text directly.'), { statusCode: 400 });
-  }
-
-  if (contentType.includes('text/plain')) {
-    return { title: new URL(safeUrl).hostname, text: body.trim(), url: safeUrl };
-  }
-
-  const { title, text } = extractReadableTextFromHtml(body);
-  if (!text || text.length < MIN_INPUT_CHARS) {
     throw Object.assign(
-      new Error('Could not extract enough readable text from this page (it may require JavaScript or login). Try pasting the text directly.'),
+      new Error('That page returned empty content. Try pasting the text directly.'),
       { statusCode: 400 }
     );
   }
 
-  return { title: title || new URL(safeUrl).hostname, text, url: safeUrl };
+  let extracted;
+  if (contentType.includes('text/plain')) {
+    extracted = { title: new URL(safeUrl).hostname, text: body.trim(), url: safeUrl };
+  } else {
+    const { title, text } = extractReadableTextFromHtml(body);
+    if (!text || text.length < MIN_INPUT_CHARS) {
+      throw Object.assign(
+        new Error(
+          'Could not extract enough readable text from this page (it may require JavaScript or login). Try pasting the text directly.'
+        ),
+        { statusCode: 400 }
+      );
+    }
+    extracted = { title: title || new URL(safeUrl).hostname, text, url: safeUrl };
+  }
+
+  // Cache extracted article asynchronously so style switches don't re-fetch
+  cache.setJson(cacheKey, extracted, ARTICLE_CACHE_TTL_SEC).catch(() => {});
+  return extracted;
 }
 
 function buildExtractiveFallback({ text, style, titleHint }) {
   const sentences = text
-    .split(/(?<=[.!?])\s+|\n+/)
+    .split(RE_SENTENCE_SPLIT)
     .map((s) => s.trim())
     .filter((s) => s.length >= 18);
 
   const fallbackOverview =
     sentences.slice(0, style === 'eli5' ? 2 : 3).join(' ') || text.slice(0, 260).trim();
-  const bullets = sentences.slice(0, style === 'bullets' ? 5 : 4).map((s) =>
-    s.length > 180 ? `${s.slice(0, 177).trim()}...` : s
-  );
-  const actionCandidates = sentences.filter((s) =>
-    /\b(need|must|should|will|action|todo|next|deadline|by\s+[A-Z]|assign|update|verify|finalize|launch)\b/i.test(s)
-  );
+  const bullets = sentences
+    .slice(0, style === 'bullets' ? 5 : 4)
+    .map((s) => (s.length > 180 ? `${s.slice(0, 177).trim()}...` : s));
+  const actionCandidates =
+    style === 'actions' ? sentences.filter((s) => RE_ACTION_HINT.test(s)) : [];
   const actionItems =
     style === 'actions'
       ? (actionCandidates.length ? actionCandidates : sentences.slice(0, 3)).slice(0, 5)
@@ -163,12 +236,7 @@ function buildExtractiveFallback({ text, style, titleHint }) {
     titleHint ||
     (sentences[0] ? sentences[0].slice(0, 68).replace(/[.,;:]+$/, '') : 'Quick Summary');
 
-  return {
-    title,
-    overview: fallbackOverview,
-    bullets,
-    actionItems,
-  };
+  return { title, overview: fallbackOverview, bullets, actionItems };
 }
 
 function splitTextIntoChunks(text, targetSize = CHUNK_TARGET_CHARS) {
@@ -179,12 +247,13 @@ function splitTextIntoChunks(text, targetSize = CHUNK_TARGET_CHARS) {
     if (end < text.length) {
       const paragraphBreak = text.lastIndexOf('\n', end);
       const sentenceBreak = text.lastIndexOf('. ', end);
-      const bestBreak = paragraphBreak > cursor + targetSize * 0.6
-        ? paragraphBreak + 1
-        : sentenceBreak > cursor + targetSize * 0.6
+      const minAcceptable = cursor + targetSize * 0.6;
+      end =
+        paragraphBreak > minAcceptable
+          ? paragraphBreak + 1
+          : sentenceBreak > minAcceptable
           ? sentenceBreak + 2
           : end;
-      end = bestBreak;
     }
     const piece = text.slice(cursor, end).trim();
     if (piece) chunks.push(piece);
@@ -193,42 +262,119 @@ function splitTextIntoChunks(text, targetSize = CHUNK_TARGET_CHARS) {
   return chunks;
 }
 
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let nextIndex = 0;
+
+  async function runWorker() {
+    while (nextIndex < items.length) {
+      const current = nextIndex++;
+      results[current] = await worker(items[current], current);
+    }
+  }
+
+  const workers = Array.from({ length: Math.min(limit, items.length) }, () => runWorker());
+  await Promise.all(workers);
+  return results;
+}
+
 class TextSummarizerService {
   async summarize({ text = '', url = '', style = 'tldr' }) {
     const normalizedStyle = VALID_STYLES.includes(style) ? style : 'tldr';
-    let sourceType = 'text';
-    let sourceUrl = null;
-    let titleHint = '';
+    const rawUrl = String(url || '').trim();
+    const isUrlMode = rawUrl.length > 0;
+
+    // Fast path for cache key before fetching / chunking
+    let preKeySource;
+    let sourceType = isUrlMode ? 'url' : 'text';
+    let preValidatedUrl = null;
     let contentText = String(text || '').trim();
 
-    if (url && String(url).trim().length > 0) {
-      sourceType = 'url';
-      const fetched = await fetchArticleText(url);
+    if (isUrlMode) {
+      preValidatedUrl = validateArticleUrl(rawUrl);
+      preKeySource = `url:${normalizedStyle}:${preValidatedUrl}`;
+    } else {
+      if (contentText.length < MIN_INPUT_CHARS) {
+        throw Object.assign(
+          new Error(
+            `Please paste at least ${MIN_INPUT_CHARS} characters to generate a meaningful summary.`
+          ),
+          { statusCode: 400 }
+        );
+      }
+      const wordCountCheck = countWords(contentText);
+      if (wordCountCheck < MIN_INPUT_WORDS) {
+        throw Object.assign(
+          new Error(
+            `Please paste at least ${MIN_INPUT_WORDS} words to generate a meaningful summary (you entered ${wordCountCheck} ${wordCountCheck === 1 ? 'word' : 'words'}).`
+          ),
+          { statusCode: 400 }
+        );
+      }
+      preKeySource = `text:${normalizedStyle}:${contentText}`;
+    }
+
+    const requestHash = sha256Hex(preKeySource);
+    const summaryCacheKey = `cache:textsum:${requestHash}`;
+
+    // 1. Redis cache-aside check (<1-2ms)
+    const cachedResult = await cache.getJson(summaryCacheKey);
+    if (cachedResult && cachedResult.overview) {
+      return { ...cachedResult, cached: true };
+    }
+
+    // 2. Coalesce identical concurrent requests
+    if (inFlightSummaries.has(requestHash)) {
+      return inFlightSummaries.get(requestHash);
+    }
+
+    const workPromise = this._executeSummarize({
+      isUrlMode,
+      preValidatedUrl,
+      contentText,
+      normalizedStyle,
+      sourceType,
+      summaryCacheKey,
+    }).finally(() => {
+      inFlightSummaries.delete(requestHash);
+    });
+
+    inFlightSummaries.set(requestHash, workPromise);
+    return workPromise;
+  }
+
+  async _executeSummarize({
+    isUrlMode,
+    preValidatedUrl,
+    contentText,
+    normalizedStyle,
+    sourceType,
+    summaryCacheKey,
+  }) {
+    let sourceUrl = null;
+    let titleHint = '';
+    let workingSource = contentText;
+
+    if (isUrlMode) {
+      const fetched = await fetchArticleText(preValidatedUrl);
       sourceUrl = fetched.url;
       titleHint = fetched.title;
-      contentText = fetched.text;
+      workingSource = fetched.text;
     }
 
-    if (contentText.length < MIN_INPUT_CHARS) {
-      throw Object.assign(
-        new Error(`Please paste at least ${MIN_INPUT_CHARS} characters to generate a meaningful summary.`),
-        { statusCode: 400 }
-      );
-    }
-
-    const words = contentText.split(/\s+/).filter(Boolean);
-    const wordCount = words.length;
-    if (sourceType === 'text' && wordCount < MIN_INPUT_WORDS) {
+    if (workingSource.length < MIN_INPUT_CHARS) {
       throw Object.assign(
         new Error(
-          `Please paste at least ${MIN_INPUT_WORDS} words to generate a meaningful summary (you entered ${wordCount} ${wordCount === 1 ? 'word' : 'words'}).`
+          `Please paste at least ${MIN_INPUT_CHARS} characters to generate a meaningful summary.`
         ),
         { statusCode: 400 }
       );
     }
-    const charCount = contentText.length;
+
+    const wordCount = countWords(workingSource);
+    const charCount = workingSource.length;
     const truncated = charCount > MAX_INPUT_CHARS;
-    const workingText = truncated ? contentText.slice(0, MAX_INPUT_CHARS) : contentText;
+    const workingText = truncated ? workingSource.slice(0, MAX_INPUT_CHARS) : workingSource;
     let chunked = false;
 
     const systemInstruction =
@@ -238,14 +384,15 @@ class TextSummarizerService {
 
     let synthesisSource = workingText;
 
-    // For very long inputs (>120k chars), extract chunk digests first so nothing gets lost
     if (workingText.length > SINGLE_PASS_CHARS) {
       chunked = true;
       const chunks = splitTextIntoChunks(workingText, CHUNK_TARGET_CHARS);
-      const chunkDigests = await Promise.all(
-        chunks.map(async (chunk, idx) => {
+      const chunkDigests = await mapWithConcurrency(
+        chunks,
+        MAX_CHUNK_CONCURRENCY,
+        async (chunk, idx) => {
           const chunkPrompt = [
-            `STYLE_PRESET: chunk`,
+            'STYLE_PRESET: chunk',
             `PART ${idx + 1} OF ${chunks.length}`,
             'Extract all essential facts, definitions, conclusions, and action items from this section.',
             'OUTPUT JSON SCHEMA: { "title": "Section topic", "overview": "Detailed summary", "bullets": ["Key fact 1"], "actionItems": [] }',
@@ -253,7 +400,10 @@ class TextSummarizerService {
             chunk,
           ].join('\n\n');
           try {
-            const rawChunk = await aiService.generateStructuredJson({ prompt: chunkPrompt, systemInstruction });
+            const rawChunk = await aiService.generateStructuredJson({
+              prompt: chunkPrompt,
+              systemInstruction,
+            });
             return [
               `Section ${idx + 1}: ${rawChunk?.title || ''}`,
               rawChunk?.overview || '',
@@ -262,10 +412,14 @@ class TextSummarizerService {
               .filter(Boolean)
               .join('\n');
           } catch {
-            const fb = buildExtractiveFallback({ text: chunk, style: 'bullets', titleHint: `Section ${idx + 1}` });
+            const fb = buildExtractiveFallback({
+              text: chunk,
+              style: 'bullets',
+              titleHint: `Section ${idx + 1}`,
+            });
             return [fb.overview, ...fb.bullets.map((b) => `- ${b}`)].join('\n');
           }
-        })
+        }
       );
       synthesisSource = chunkDigests.join('\n\n');
     }
@@ -274,7 +428,9 @@ class TextSummarizerService {
       `STYLE_PRESET: ${normalizedStyle}`,
       `TASK: ${STYLE_INSTRUCTIONS[normalizedStyle]}`,
       titleHint ? `SOURCE_TITLE: ${titleHint}` : '',
-      chunked ? 'NOTE: Synthesize the following section digests from a very long document into one unified summary.' : '',
+      chunked
+        ? 'NOTE: Synthesize the following section digests from a very long document into one unified summary.'
+        : '',
       'OUTPUT JSON SCHEMA:',
       '{',
       '  "title": "Short descriptive title (max 10 words)",',
@@ -290,32 +446,43 @@ class TextSummarizerService {
 
     let parsed;
     let providerName = config.ai.provider || 'gemini';
+    let usedFallback = false;
 
     try {
       const raw = await aiService.generateStructuredJson({ prompt, systemInstruction });
       providerName = aiService.getActiveProvider()?.name || providerName;
       parsed = {
-        title: typeof raw?.title === 'string' && raw.title.trim() ? raw.title.trim() : titleHint || 'Summary',
+        title:
+          typeof raw?.title === 'string' && raw.title.trim()
+            ? raw.title.trim()
+            : titleHint || 'Summary',
         overview: typeof raw?.overview === 'string' ? raw.overview.trim() : '',
-        bullets: Array.isArray(raw?.bullets) ? raw.bullets.filter((b) => typeof b === 'string' && b.trim()) : [],
+        bullets: Array.isArray(raw?.bullets)
+          ? raw.bullets.filter((b) => typeof b === 'string' && b.trim())
+          : [],
         actionItems: Array.isArray(raw?.actionItems)
           ? raw.actionItems.filter((a) => typeof a === 'string' && a.trim())
           : [],
       };
     } catch (err) {
-      console.warn('[TextSummarizerService] AI provider unavailable, using extractive fallback:', err?.message);
+      usedFallback = true;
+      console.warn(
+        '[TextSummarizerService] AI provider unavailable, using extractive fallback:',
+        err?.message
+      );
       providerName = 'extractive-fallback';
       parsed = buildExtractiveFallback({ text: synthesisSource, style: normalizedStyle, titleHint });
     }
 
-    const outputWordCount = [parsed.overview, ...parsed.bullets, ...parsed.actionItems]
-      .join(' ')
-      .split(/\s+/)
-      .filter(Boolean).length;
+    const outputWordCount =
+      countWords(parsed.overview) +
+      parsed.bullets.reduce((acc, b) => acc + countWords(b), 0) +
+      parsed.actionItems.reduce((acc, a) => acc + countWords(a), 0);
     const readSeconds = Math.max(10, Math.round((outputWordCount / 220) * 60));
-    const estimatedReadTime = readSeconds < 60 ? `${readSeconds} sec read` : `${Math.ceil(readSeconds / 60)} min read`;
+    const estimatedReadTime =
+      readSeconds < 60 ? `${readSeconds} sec read` : `${Math.ceil(readSeconds / 60)} min read`;
 
-    return {
+    const result = {
       title: parsed.title,
       overview: parsed.overview,
       bullets: parsed.bullets,
@@ -329,7 +496,15 @@ class TextSummarizerService {
       chunked,
       estimatedReadTime,
       provider: providerName,
+      cached: false,
     };
+
+    // Only cache genuine AI outputs, never temporary fallbacks
+    if (!usedFallback) {
+      cache.setJson(summaryCacheKey, result, SUMMARY_CACHE_TTL_SEC).catch(() => {});
+    }
+
+    return result;
   }
 }
 
@@ -337,3 +512,4 @@ module.exports = new TextSummarizerService();
 module.exports.VALID_STYLES = VALID_STYLES;
 module.exports.validateArticleUrl = validateArticleUrl;
 module.exports.extractReadableTextFromHtml = extractReadableTextFromHtml;
+module.exports.countWords = countWords;

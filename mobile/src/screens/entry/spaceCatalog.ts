@@ -155,6 +155,29 @@ export const MULTI_INPUT_OPTIONS: MultiInputOption[] = [
 export const MIN_SUMMARY_WORDS = 100;
 export const MAX_SUMMARY_CHARS = 300000;
 
+/**
+ * Zero-allocation O(n) word counter. Avoids allocating a 50k-element array
+ * on every keystroke when editing long pasted texts (up to 300k chars).
+ */
+export function countWords(text: string): number {
+  if (!text) return 0;
+  let count = 0;
+  let inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    const isWs = code === 32 || (code >= 9 && code <= 13) || code === 160;
+    if (!isWs) {
+      if (!inWord) {
+        count++;
+        inWord = true;
+      }
+    } else {
+      inWord = false;
+    }
+  }
+  return count;
+}
+
 export const SUMMARY_STYLE_OPTIONS: Array<{ id: 'tldr' | 'bullets' | 'actions' | 'eli5'; label: string }> = [
   { id: 'tldr', label: 'TL;DR' },
   { id: 'bullets', label: 'Bullets' },

@@ -13,20 +13,47 @@ const SUMMARIES_KEY = 'sumora:saved_text_summaries_v1';
 const VIEW_MODE_KEY = 'sumora:saved_text_view_mode_v1';
 const MAX_SAVED_ITEMS = 100;
 
+// In-memory cache avoids repeated AsyncStorage bridge reads & JSON.parse on focus/updates
+let summariesCache: SavedTextSummaryItem[] | null = null;
+let viewModeCache: SavedViewMode | null = null;
+let hydrationPromise: Promise<SavedTextSummaryItem[]> | null = null;
+
+/**
+ * Returns cached summaries immediately if already hydrated; otherwise loads once.
+ */
 export async function loadSavedSummaries(): Promise<SavedTextSummaryItem[]> {
-  try {
-    const raw = await AsyncStorage.getItem(SUMMARIES_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item) => item && typeof item.id === 'string' && typeof item.title === 'string');
-  } catch {
-    return [];
+  if (summariesCache !== null) {
+    return summariesCache;
   }
+  if (!hydrationPromise) {
+    hydrationPromise = AsyncStorage.getItem(SUMMARIES_KEY)
+      .then((raw) => {
+        if (!raw) {
+          summariesCache = [];
+          return summariesCache;
+        }
+        const parsed = JSON.parse(raw);
+        summariesCache = Array.isArray(parsed)
+          ? parsed.filter(
+              (item) => item && typeof item.id === 'string' && typeof item.title === 'string'
+            )
+          : [];
+        return summariesCache;
+      })
+      .catch(() => {
+        summariesCache = [];
+        return summariesCache;
+      })
+      .finally(() => {
+        hydrationPromise = null;
+      });
+  }
+  return hydrationPromise;
 }
 
-async function persistSummaries(items: SavedTextSummaryItem[]): Promise<void> {
-  await AsyncStorage.setItem(SUMMARIES_KEY, JSON.stringify(items.slice(0, MAX_SAVED_ITEMS)));
+function persistSummariesAsync(items: SavedTextSummaryItem[]): void {
+  summariesCache = items.slice(0, MAX_SAVED_ITEMS);
+  AsyncStorage.setItem(SUMMARIES_KEY, JSON.stringify(summariesCache)).catch(() => {});
 }
 
 export async function upsertSavedSummary(
@@ -34,14 +61,13 @@ export async function upsertSavedSummary(
   existingId?: string
 ): Promise<{ items: SavedTextSummaryItem[]; savedItem: SavedTextSummaryItem }> {
   const current = await loadSavedSummaries();
-  const nowIso = new Date().toISOString();
 
   if (existingId) {
     const found = current.find((it) => it.id === existingId);
     if (found) {
       const updated: SavedTextSummaryItem = { ...found, ...result, id: existingId };
       const next = current.map((it) => (it.id === existingId ? updated : it));
-      await persistSummaries(next);
+      persistSummariesAsync(next);
       return { items: next, savedItem: updated };
     }
   }
@@ -49,57 +75,64 @@ export async function upsertSavedSummary(
   const savedItem: SavedTextSummaryItem = {
     ...result,
     id: `ts_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    createdAt: nowIso,
+    createdAt: new Date().toISOString(),
     pinned: false,
   };
 
-  // Avoid exact duplicate right at the top
   const deduped = current.filter(
-    (it) => !(it.title === result.title && it.style === result.style && it.overview === result.overview)
+    (it) =>
+      !(it.title === result.title && it.style === result.style && it.overview === result.overview)
   );
   const next = [savedItem, ...deduped].slice(0, MAX_SAVED_ITEMS);
-  await persistSummaries(next);
+  persistSummariesAsync(next);
   return { items: next, savedItem };
 }
 
 export async function togglePinSummary(id: string): Promise<SavedTextSummaryItem[]> {
   const current = await loadSavedSummaries();
   const next = current.map((it) => (it.id === id ? { ...it, pinned: !it.pinned } : it));
-  await persistSummaries(next);
+  persistSummariesAsync(next);
   return next;
 }
 
 export async function deleteSavedSummary(id: string): Promise<SavedTextSummaryItem[]> {
   const current = await loadSavedSummaries();
   const next = current.filter((it) => it.id !== id);
-  await persistSummaries(next);
+  persistSummariesAsync(next);
   return next;
 }
 
 export async function loadPreferredViewMode(): Promise<SavedViewMode> {
+  if (viewModeCache !== null) {
+    return viewModeCache;
+  }
   try {
     const val = await AsyncStorage.getItem(VIEW_MODE_KEY);
-    return val === 'list' ? 'list' : 'grid';
+    viewModeCache = val === 'list' ? 'list' : 'grid';
+    return viewModeCache;
   } catch {
-    return 'grid';
+    viewModeCache = 'grid';
+    return viewModeCache;
   }
 }
 
 export async function savePreferredViewMode(mode: SavedViewMode): Promise<void> {
-  try {
-    await AsyncStorage.setItem(VIEW_MODE_KEY, mode);
-  } catch {
-    // ignore
-  }
+  viewModeCache = mode;
+  AsyncStorage.setItem(VIEW_MODE_KEY, mode).catch(() => {});
 }
 
 export function formatSavedDate(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const now = new Date();
-  const diffMs = now.getTime() - date.getTime();
-  const diffDays = Math.floor(diffMs / 86400000);
+  const diffDays = Math.floor((now.getTime() - date.getTime()) / 86400000);
   if (diffDays === 0 && now.getDate() === date.getDate()) return 'Today';
   if (diffDays <= 1) return 'Yesterday';
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+export function resetSavedSummariesCacheForTest(): void {
+  summariesCache = null;
+  viewModeCache = null;
+  hydrationPromise = null;
 }

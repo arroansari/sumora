@@ -4,7 +4,11 @@ const app = require('../src/app');
 const prisma = require('../src/config/db');
 const { signAccessToken } = require('../src/utils/jwt.util');
 const { aiService, textSummarizerService } = require('../src/modules/ai');
-const { validateArticleUrl, extractReadableTextFromHtml } = require('../src/modules/ai/text-summarizer.service');
+const {
+  validateArticleUrl,
+  extractReadableTextFromHtml,
+  countWords,
+} = require('../src/modules/ai/text-summarizer.service');
 
 async function runTests() {
   console.log('--- Running Text Summarizer Tests ---');
@@ -27,6 +31,12 @@ async function runTests() {
   assert.ok(!extracted.text.includes('console.log'));
   assert.ok(!extracted.text.includes('Menu Home'));
   assert.ok(!extracted.text.includes('Copyright 2026'));
+
+  // 1b. Zero-allocation countWords accuracy
+  assert.strictEqual(countWords(''), 0);
+  assert.strictEqual(countWords('   \t\n\u00a0  '), 0);
+  assert.strictEqual(countWords('hello'), 1);
+  assert.strictEqual(countWords('one  two\nthree\tfour\u00a0five'), 5);
 
   // 2. SSRF URL guard blocks private/local hosts
   assert.throws(() => validateArticleUrl('http://localhost:5001/api/health'));
@@ -128,6 +138,26 @@ async function runTests() {
       assert.strictEqual(chunkedRes.status, 200);
       assert.strictEqual(chunkedRes.body.data.chunked, true);
       assert.strictEqual(chunkedRes.body.data.truncated, false);
+
+      // 10. In-flight request coalescing shares a single AI provider call
+      let providerCalls = 0;
+      const origGen = aiService.generateStructuredJson.bind(aiService);
+      aiService.generateStructuredJson = async (args) => {
+        providerCalls++;
+        await new Promise((r) => setTimeout(r, 40));
+        return origGen(args);
+      };
+      try {
+        const dedupeInput = `${longSampleText} unique-coalesce-marker-${Date.now()}`;
+        const [r1, r2] = await Promise.all([
+          textSummarizerService.summarize({ text: dedupeInput, style: 'tldr' }),
+          textSummarizerService.summarize({ text: dedupeInput, style: 'tldr' }),
+        ]);
+        assert.strictEqual(providerCalls, 1);
+        assert.strictEqual(r1.overview, r2.overview);
+      } finally {
+        aiService.generateStructuredJson = origGen;
+      }
     } finally {
       prisma.user.findUnique = originalFindUnique;
     }

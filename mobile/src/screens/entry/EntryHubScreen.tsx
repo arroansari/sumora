@@ -29,6 +29,7 @@ import {
   MIN_SUMMARY_WORDS,
   MAX_SUMMARY_CHARS,
   MultiInputKind,
+  countWords,
   getEntrySpaceMeta,
   detectSpaceFromInput,
 } from './spaceCatalog';
@@ -84,6 +85,8 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
 
   const cardOpacity = useRef(new Animated.Value(1)).current;
   const cardTranslateY = useRef(new Animated.Value(0)).current;
+  // In-session cache so toggling TL;DR ↔ Bullets ↔ Actions ↔ ELI5 is 0ms instant
+  const styleResultCacheRef = useRef<Map<string, TextSummaryResult>>(new Map());
 
   useEffect(() => {
     setSelectedRail((prev) => (prev === 'TOOLS' ? prev : activeSpace));
@@ -114,10 +117,7 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
       ? currentMeta.softBgDark
       : currentMeta.softBgLight;
 
-  const wordCount = useMemo(() => {
-    const trimmed = pasteTextInput.trim();
-    return trimmed ? trimmed.split(/\s+/).length : 0;
-  }, [pasteTextInput]);
+  const wordCount = useMemo(() => countWords(pasteTextInput), [pasteTextInput]);
 
   const wordsNeeded = Math.max(0, MIN_SUMMARY_WORDS - wordCount);
   const isTextTooShort =
@@ -193,7 +193,7 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         return;
       }
       if (!isUrlMode) {
-        const count = trimmedText ? trimmedText.split(/\s+/).length : 0;
+        const count = countWords(trimmedText);
         if (count < MIN_SUMMARY_WORDS) {
           Alert.alert(
             'Add a bit more text',
@@ -210,6 +210,18 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         }
       }
 
+      const sourcePayload = isUrlMode ? trimmedUrl : trimmedText;
+      const sessionKey = `${isUrlMode ? 'url' : 'text'}:${styleToUse}:${sourcePayload.length}:${sourcePayload.slice(0, 64)}:${sourcePayload.slice(-64)}`;
+      const cachedLocal = styleResultCacheRef.current.get(sessionKey);
+      if (cachedLocal) {
+        setSummaryStyle(styleToUse);
+        setSummaryResult(cachedLocal);
+        setViewingFromLibrary(false);
+        setEditorModalVisible(false);
+        setSummaryModalVisible(true);
+        return;
+      }
+
       if (isModalSwitch) {
         setReloadingStyle(true);
       } else {
@@ -220,6 +232,12 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         const result = await aiApi.summarizeText(
           isUrlMode ? { url: trimmedUrl, style: styleToUse } : { text: trimmedText, style: styleToUse }
         );
+        if (result.provider !== 'extractive-fallback') {
+          if (styleResultCacheRef.current.size >= 16) {
+            styleResultCacheRef.current.clear();
+          }
+          styleResultCacheRef.current.set(sessionKey, result);
+        }
         const { items: updatedList, savedItem } = await upsertSavedSummary(
           result,
           isModalSwitch && activeSavedId ? activeSavedId : undefined

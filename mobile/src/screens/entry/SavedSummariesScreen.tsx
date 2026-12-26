@@ -1,18 +1,21 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useState, useMemo, useCallback, useDeferredValue } from 'react';
 import {
   View,
   Text,
   TextInput,
   TouchableOpacity,
   ScrollView,
+  FlatList,
   StyleSheet,
   StatusBar,
   Alert,
+  ListRenderItemInfo,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../context/ThemeContext';
+import { ThemeColors } from '../../theme/colors';
 import { FontFamily } from '../../theme/typography';
 import { TextSummaryStyle } from '../../services/api';
 import { RootStackParamList } from '../../types/navigation.types';
@@ -65,6 +68,123 @@ const STYLE_BADGE_MAP: Record<
   },
 };
 
+function getStyleColors(style: TextSummaryStyle, isDark: boolean) {
+  const meta = STYLE_BADGE_MAP[style] || STYLE_BADGE_MAP.tldr;
+  return {
+    label: meta.label,
+    color: isDark ? meta.colorDark : meta.colorLight,
+    bg: isDark ? meta.bgDark : meta.bgLight,
+  };
+}
+
+interface CardProps {
+  item: SavedTextSummaryItem;
+  colors: ThemeColors;
+  isDark: boolean;
+  onSelect: (item: SavedTextSummaryItem) => void;
+  onTogglePin: (id: string) => void;
+}
+
+const SummaryGridCard = React.memo<CardProps>(({ item, colors, isDark, onSelect, onTogglePin }) => {
+  const sc = getStyleColors(item.style, isDark);
+  return (
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => onSelect(item)}
+      style={[
+        styles.gridCard,
+        { backgroundColor: colors.card, borderColor: colors.border },
+      ]}>
+      <View style={styles.gridTop}>
+        <View style={[styles.styleBadge, { backgroundColor: sc.bg }]}>
+          <Text style={[styles.styleBadgeText, { color: sc.color }]}>{sc.label}</Text>
+        </View>
+        <TouchableOpacity
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          onPress={() => onTogglePin(item.id)}>
+          <Text
+            style={[
+              styles.pinGlyph,
+              { color: item.pinned ? '#F59E0B' : colors.textMuted },
+            ]}>
+            {item.pinned ? '★' : '☆'}
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      <Text style={[styles.gridTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+        {item.title}
+      </Text>
+      <Text style={[styles.gridPreview, { color: colors.textSecondary }]} numberOfLines={3}>
+        {item.overview}
+      </Text>
+
+      <View style={[styles.gridFooter, { borderTopColor: colors.border }]}>
+        <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
+          {item.sourceType === 'url' ? '↗ URL' : 'T Text'}
+        </Text>
+        <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
+          {formatSavedDate(item.createdAt)}
+        </Text>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+const SummaryListCard = React.memo<CardProps>(({ item, colors, isDark, onSelect, onTogglePin }) => {
+  const sc = getStyleColors(item.style, isDark);
+  return (
+    <TouchableOpacity
+      activeOpacity={0.85}
+      onPress={() => onSelect(item)}
+      style={[
+        styles.listCard,
+        { backgroundColor: colors.card, borderColor: colors.border },
+      ]}>
+      <View style={[styles.listIcon, { backgroundColor: sc.bg }]}>
+        <Text style={[styles.listIconText, { color: sc.color }]}>
+          {item.sourceType === 'url' ? '↗' : 'T'}
+        </Text>
+      </View>
+
+      <View style={styles.listBody}>
+        <View style={styles.listTitleRow}>
+          <Text style={[styles.listTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+            {item.title}
+          </Text>
+          <TouchableOpacity
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            onPress={() => onTogglePin(item.id)}>
+            <Text
+              style={[
+                styles.pinGlyph,
+                { color: item.pinned ? '#F59E0B' : colors.textMuted },
+              ]}>
+              {item.pinned ? '★' : '☆'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+        <Text style={[styles.listPreview, { color: colors.textSecondary }]} numberOfLines={2}>
+          {item.overview}
+        </Text>
+        <View style={styles.listMetaRow}>
+          <Text style={[styles.metaBold, { color: sc.color }]}>{sc.label}</Text>
+          <Text style={[styles.metaSmall, { color: colors.textMuted }]}>·</Text>
+          <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
+            {item.wordCount.toLocaleString()} words
+          </Text>
+          <Text style={[styles.metaSmall, { color: colors.textMuted }]}>·</Text>
+          <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
+            {formatSavedDate(item.createdAt)}
+          </Text>
+        </View>
+      </View>
+    </TouchableOpacity>
+  );
+});
+
+const keyExtractor = (item: SavedTextSummaryItem) => item.id;
+
 export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
   const { colors, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
@@ -74,6 +194,7 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
   const [items, setItems] = useState<SavedTextSummaryItem[]>([]);
   const [viewMode, setViewMode] = useState<SavedViewMode>('grid');
   const [query, setQuery] = useState('');
+  const deferredQuery = useDeferredValue(query);
   const [filter, setFilter] = useState<LibraryFilter>('all');
   const [selectedItem, setSelectedItem] = useState<SavedTextSummaryItem | null>(null);
 
@@ -92,7 +213,9 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
   const handleTogglePin = useCallback(async (id: string) => {
     const next = await togglePinSummary(id);
     setItems(next);
-    setSelectedItem((prev) => (prev && prev.id === id ? next.find((it) => it.id === id) || null : prev));
+    setSelectedItem((prev) =>
+      prev && prev.id === id ? next.find((it) => it.id === id) || null : prev
+    );
   }, []);
 
   const handleDelete = useCallback((id: string) => {
@@ -110,49 +233,97 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
     ]);
   }, []);
 
+  // Pre-compute sorted list + lowercase search index once per items mutation
+  const indexedItems = useMemo(() => {
+    const sorted = [...items].sort((a, b) => {
+      if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+      return b.createdAt.localeCompare(a.createdAt);
+    });
+    return sorted.map((item) => ({
+      item,
+      searchText: [item.title, item.overview, ...item.bullets, ...item.actionItems]
+        .join(' ')
+        .toLowerCase(),
+    }));
+  }, [items]);
+
   const filteredItems = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return [...items]
-      .sort((a, b) => {
-        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
-        return b.createdAt.localeCompare(a.createdAt);
-      })
-      .filter((it) => {
-        if (filter === 'pinned' && !it.pinned) return false;
-        if (filter === 'text' && it.sourceType !== 'text') return false;
-        if (filter === 'url' && it.sourceType !== 'url') return false;
-        if (q) {
-          const haystack = [it.title, it.overview, ...it.bullets, ...it.actionItems]
-            .join(' ')
-            .toLowerCase();
-          if (!haystack.includes(q)) return false;
-        }
-        return true;
-      });
-  }, [items, query, filter]);
+    const q = deferredQuery.trim().toLowerCase();
+    const out: SavedTextSummaryItem[] = [];
+    for (let i = 0; i < indexedItems.length; i++) {
+      const { item, searchText } = indexedItems[i];
+      if (filter === 'pinned' && !item.pinned) continue;
+      if (filter === 'text' && item.sourceType !== 'text') continue;
+      if (filter === 'url' && item.sourceType !== 'url') continue;
+      if (q && !searchText.includes(q)) continue;
+      out.push(item);
+    }
+    return out;
+  }, [indexedItems, deferredQuery, filter]);
 
-  const filters: Array<{ id: LibraryFilter; label: string }> = [
-    { id: 'all', label: `All (${items.length})` },
-    { id: 'pinned', label: '★ Pinned' },
-    { id: 'text', label: 'Text' },
-    { id: 'url', label: 'Article' },
-  ];
+  const filters = useMemo<Array<{ id: LibraryFilter; label: string }>>(
+    () => [
+      { id: 'all', label: `All (${items.length})` },
+      { id: 'pinned', label: '★ Pinned' },
+      { id: 'text', label: 'Text' },
+      { id: 'url', label: 'Article' },
+    ],
+    [items.length]
+  );
 
-  const getStyleColors = (style: TextSummaryStyle) => {
-    const meta = STYLE_BADGE_MAP[style] || STYLE_BADGE_MAP.tldr;
-    return {
-      label: meta.label,
-      color: isDark ? meta.colorDark : meta.colorLight,
-      bg: isDark ? meta.bgDark : meta.bgLight,
-    };
-  };
+  const renderItem = useCallback(
+    ({ item }: ListRenderItemInfo<SavedTextSummaryItem>) =>
+      viewMode === 'grid' ? (
+        <SummaryGridCard
+          item={item}
+          colors={colors}
+          isDark={isDark}
+          onSelect={setSelectedItem}
+          onTogglePin={handleTogglePin}
+        />
+      ) : (
+        <SummaryListCard
+          item={item}
+          colors={colors}
+          isDark={isDark}
+          onSelect={setSelectedItem}
+          onTogglePin={handleTogglePin}
+        />
+      ),
+    [viewMode, colors, isDark, handleTogglePin]
+  );
+
+  const emptyComponent = useMemo(
+    () => (
+      <View
+        style={[
+          styles.emptyCard,
+          { backgroundColor: colors.card, borderColor: colors.border },
+        ]}>
+        <Text style={styles.emptyEmoji}>✦</Text>
+        <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+          {items.length === 0 ? 'No saved summaries yet' : 'No matching summaries'}
+        </Text>
+        <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+          {items.length === 0
+            ? 'Every Digest or Article summary you generate will be saved here automatically.'
+            : 'Try clearing your search or switching to another filter.'}
+        </Text>
+      </View>
+    ),
+    [colors.card, colors.border, colors.textPrimary, colors.textSecondary, items.length]
+  );
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
       {/* Full-Screen Navigation Header */}
-      <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.card }]}>
+      <View
+        style={[
+          styles.header,
+          { borderBottomColor: colors.border, backgroundColor: colors.card },
+        ]}>
         <TouchableOpacity
           testID="saved-screen-back-btn"
           onPress={() => navigation.goBack()}
@@ -223,13 +394,18 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
             autoCorrect={false}
           />
           {query.length > 0 && (
-            <TouchableOpacity onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+            <TouchableOpacity
+              onPress={() => setQuery('')}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
               <Text style={[styles.clearText, { color: colors.textMuted }]}>✕</Text>
             </TouchableOpacity>
           )}
         </View>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterRow}>
           {filters.map((f) => {
             const active = filter === f.id;
             return (
@@ -257,139 +433,26 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
         </ScrollView>
       </View>
 
-      {/* Content */}
-      <ScrollView
+      {/* Virtualized List / 2-Column Grid */}
+      <FlatList
+        key={viewMode}
+        data={filteredItems}
+        keyExtractor={keyExtractor}
+        renderItem={renderItem}
+        numColumns={viewMode === 'grid' ? 2 : 1}
+        columnWrapperStyle={viewMode === 'grid' ? styles.gridRow : undefined}
+        ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ListEmptyComponent={emptyComponent}
         contentContainerStyle={[
           styles.scrollContent,
           { paddingBottom: Math.max(insets.bottom, 24) },
         ]}
-        showsVerticalScrollIndicator={false}>
-        {filteredItems.length === 0 ? (
-          <View
-            style={[
-              styles.emptyCard,
-              { backgroundColor: colors.card, borderColor: colors.border },
-            ]}>
-            <Text style={styles.emptyEmoji}>✦</Text>
-            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-              {items.length === 0 ? 'No saved summaries yet' : 'No matching summaries'}
-            </Text>
-            <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-              {items.length === 0
-                ? 'Every Digest or Article summary you generate will be saved here automatically.'
-                : 'Try clearing your search or switching to another filter.'}
-            </Text>
-          </View>
-        ) : viewMode === 'grid' ? (
-          <View style={styles.gridWrap}>
-            {filteredItems.map((item) => {
-              const sc = getStyleColors(item.style);
-              return (
-                <TouchableOpacity
-                  key={item.id}
-                  activeOpacity={0.85}
-                  onPress={() => setSelectedItem(item)}
-                  style={[
-                    styles.gridCard,
-                    { backgroundColor: colors.card, borderColor: colors.border },
-                  ]}>
-                  <View style={styles.gridTop}>
-                    <View style={[styles.styleBadge, { backgroundColor: sc.bg }]}>
-                      <Text style={[styles.styleBadgeText, { color: sc.color }]}>{sc.label}</Text>
-                    </View>
-                    <TouchableOpacity
-                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                      onPress={() => handleTogglePin(item.id)}>
-                      <Text
-                        style={[
-                          styles.pinGlyph,
-                          { color: item.pinned ? '#F59E0B' : colors.textMuted },
-                        ]}>
-                        {item.pinned ? '★' : '☆'}
-                      </Text>
-                    </TouchableOpacity>
-                  </View>
-
-                  <Text style={[styles.gridTitle, { color: colors.textPrimary }]} numberOfLines={2}>
-                    {item.title}
-                  </Text>
-                  <Text style={[styles.gridPreview, { color: colors.textSecondary }]} numberOfLines={3}>
-                    {item.overview}
-                  </Text>
-
-                  <View style={[styles.gridFooter, { borderTopColor: colors.border }]}>
-                    <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
-                      {item.sourceType === 'url' ? '↗ URL' : 'T Text'}
-                    </Text>
-                    <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
-                      {formatSavedDate(item.createdAt)}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        ) : (
-          <View style={styles.listWrap}>
-            {filteredItems.map((item) => {
-              const sc = getStyleColors(item.style);
-              return (
-                <TouchableOpacity
-                  key={item.id}
-                  activeOpacity={0.85}
-                  onPress={() => setSelectedItem(item)}
-                  style={[
-                    styles.listCard,
-                    { backgroundColor: colors.card, borderColor: colors.border },
-                  ]}>
-                  <View style={[styles.listIcon, { backgroundColor: sc.bg }]}>
-                    <Text style={[styles.listIconText, { color: sc.color }]}>
-                      {item.sourceType === 'url' ? '↗' : 'T'}
-                    </Text>
-                  </View>
-
-                  <View style={styles.listBody}>
-                    <View style={styles.listTitleRow}>
-                      <Text
-                        style={[styles.listTitle, { color: colors.textPrimary }]}
-                        numberOfLines={1}>
-                        {item.title}
-                      </Text>
-                      <TouchableOpacity
-                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                        onPress={() => handleTogglePin(item.id)}>
-                        <Text
-                          style={[
-                            styles.pinGlyph,
-                            { color: item.pinned ? '#F59E0B' : colors.textMuted },
-                          ]}>
-                          {item.pinned ? '★' : '☆'}
-                        </Text>
-                      </TouchableOpacity>
-                    </View>
-                    <Text
-                      style={[styles.listPreview, { color: colors.textSecondary }]}
-                      numberOfLines={2}>
-                      {item.overview}
-                    </Text>
-                    <View style={styles.listMetaRow}>
-                      <Text style={[styles.metaBold, { color: sc.color }]}>{sc.label}</Text>
-                      <Text style={[styles.metaSmall, { color: colors.textMuted }]}>·</Text>
-                      <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
-                        {item.wordCount.toLocaleString()} words
-                      </Text>
-                      <Text style={[styles.metaSmall, { color: colors.textMuted }]}>·</Text>
-                      <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
-                        {formatSavedDate(item.createdAt)}
-                      </Text>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        )}
-      </ScrollView>
+        showsVerticalScrollIndicator={false}
+        initialNumToRender={10}
+        maxToRenderPerBatch={10}
+        windowSize={5}
+        removeClippedSubviews
+      />
 
       {/* Detail Reader for selected saved summary */}
       <TextSummaryModal
@@ -500,6 +563,13 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingTop: 10,
   },
+  gridRow: {
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  separator: {
+    height: 10,
+  },
   emptyCard: {
     borderRadius: 20,
     borderWidth: 1,
@@ -521,12 +591,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
-  },
-  gridWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: 10,
   },
   gridCard: {
     width: '48.5%',
@@ -572,9 +636,6 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     borderTopWidth: StyleSheet.hairlineWidth,
     paddingTop: 7,
-  },
-  listWrap: {
-    gap: 10,
   },
   listCard: {
     flexDirection: 'row',

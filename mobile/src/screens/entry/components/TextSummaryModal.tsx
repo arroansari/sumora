@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   View,
   Text,
@@ -47,7 +47,7 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
   const accent = isDark ? '#38BDF8' : '#0284C7';
   const accentSoft = isDark ? 'rgba(56, 189, 248, 0.18)' : '#E0F2FE';
 
-  const handleShare = async () => {
+  const handleShare = useCallback(async () => {
     if (!result) return;
     const parts = [
       result.title,
@@ -59,7 +59,9 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
         : []),
     ];
     await Share.share({ message: parts.join('\n') }).catch(() => {});
-  };
+  }, [result]);
+
+  if (!visible) return null;
 
   return (
     <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
