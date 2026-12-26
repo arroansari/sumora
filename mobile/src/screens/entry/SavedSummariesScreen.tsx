@@ -1,16 +1,5 @@
 import React, { useState, useMemo, useCallback, useDeferredValue } from 'react';
-import {
-  View,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  ScrollView,
-  FlatList,
-  StyleSheet,
-  StatusBar,
-  Alert,
-  ListRenderItemInfo,
-} from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, FlatList, StyleSheet, StatusBar, Alert, Image, ListRenderItemInfo } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
@@ -30,6 +19,7 @@ import {
   savePreferredViewMode,
   formatSavedDate,
 } from './savedSummariesStorage';
+import { estimateMinutesSaved } from './spaceCatalog';
 
 type LibraryFilter = 'all' | 'pinned' | 'text' | 'url';
 type Props = NativeStackScreenProps<RootStackParamList, 'SavedSummaries'>;
@@ -120,8 +110,8 @@ const SummaryGridCard = React.memo<CardProps>(({ item, colors, isDark, onSelect,
       </Text>
 
       <View style={[styles.gridFooter, { borderTopColor: colors.border }]}>
-        <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
-          {item.sourceType === 'url' ? '↗ URL' : 'T Text'}
+        <Text style={[styles.metaSmall, { color: colors.success, fontFamily: FontFamily.bold }]}>
+          {estimateMinutesSaved(item.wordCount)}m saved
         </Text>
         <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
           {formatSavedDate(item.createdAt)}
@@ -186,7 +176,7 @@ const SummaryListCard = React.memo<CardProps>(({ item, colors, isDark, onSelect,
 const keyExtractor = (item: SavedTextSummaryItem) => item.id;
 
 export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, accentTheme } = useAppTheme();
   const insets = useSafeAreaInsets();
   const accent = isDark ? '#38BDF8' : '#0284C7';
   const accentSoft = isDark ? 'rgba(56, 189, 248, 0.18)' : '#E0F2FE';
@@ -293,52 +283,116 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
     [viewMode, colors, isDark, handleTogglePin]
   );
 
+  const totalMinutesSaved = useMemo(
+    () => items.reduce((sum, it) => sum + estimateMinutesSaved(it.wordCount), 0),
+    [items]
+  );
+
   const emptyComponent = useMemo(
-    () => (
-      <View
-        style={[
-          styles.emptyCard,
-          { backgroundColor: colors.card, borderColor: colors.border },
-        ]}>
-        <Text style={styles.emptyEmoji}>✦</Text>
-        <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
-          {items.length === 0 ? 'No saved summaries yet' : 'No matching summaries'}
-        </Text>
-        <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
-          {items.length === 0
-            ? 'Every Digest or Article summary you generate will be saved here automatically.'
-            : 'Try clearing your search or switching to another filter.'}
-        </Text>
-      </View>
-    ),
-    [colors.card, colors.border, colors.textPrimary, colors.textSecondary, items.length]
+    () =>
+      items.length === 0 ? (
+        <View style={styles.vaultEmptyWrap}>
+          {/* Layered Card-Stack Visual (pure RN views) */}
+          <View style={styles.stackPreviewWrap}>
+            <View
+              style={[
+                styles.stackBackCardLeft,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            />
+            <View
+              style={[
+                styles.stackBackCardRight,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}
+            />
+            <View
+              style={[
+                styles.stackFrontCard,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}>
+              <View style={styles.stackFrontTop}>
+                <View style={[styles.styleBadge, { backgroundColor: accentSoft }]}>
+                  <Text style={[styles.styleBadgeText, { color: accent }]}>TL;DR</Text>
+                </View>
+                <Text style={[styles.pinGlyph, { color: '#F59E0B' }]}>★</Text>
+              </View>
+              <View style={styles.stackLines}>
+                <View style={[styles.stackLineLong, { backgroundColor: colors.surfaceSubtle }]} />
+                <View style={[styles.stackLineShort, { backgroundColor: colors.surfaceSubtle }]} />
+              </View>
+            </View>
+          </View>
+
+          <View style={styles.vaultTextBlock}>
+            <Text style={[styles.vaultTitle, { color: colors.textPrimary }]}>
+              Start Your Time-Saving Vault
+            </Text>
+            <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+              Every digest you create is neatly saved here — pin favorites, search instantly, and switch List or Grid.
+            </Text>
+          </View>
+
+          <TouchableOpacity
+            testID="create-first-digest-btn"
+            activeOpacity={0.86}
+            onPress={() => navigation.navigate('EntryHub', { openDigest: true })}
+            style={[styles.vaultCtaBtn, { backgroundColor: colors.primary, shadowColor: colors.primary }]}>
+            <Text style={styles.vaultCtaText}>Create First Digest →</Text>
+          </TouchableOpacity>
+          <Text style={[styles.vaultFootnote, { color: colors.textMuted }]}>
+            Saved on device · Instant offline reading
+          </Text>
+        </View>
+      ) : (
+        <View
+          style={[
+            styles.emptyCard,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}>
+          <Text style={styles.emptyEmoji}>✦</Text>
+          <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+            No matching summaries
+          </Text>
+          <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+            Try clearing your search or switching to another filter.
+          </Text>
+        </View>
+      ),
+    [colors, accent, accentSoft, items.length, navigation]
   );
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
-      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <StatusBar barStyle="light-content" />
 
-      {/* Full-Screen Navigation Header */}
+      {/* Seamless Status-Bar-Merged Gradient Header (matches HomeHeader) */}
       <View
         style={[
           styles.header,
-          { borderBottomColor: colors.border, backgroundColor: colors.card },
+          {
+            paddingTop: insets.top + 8,
+            backgroundColor: colors.sectionDark || colors.primary,
+          },
         ]}>
+        {accentTheme.assets.header && (
+          <Image
+            source={accentTheme.assets.header}
+            style={StyleSheet.absoluteFill}
+            resizeMode="cover"
+          />
+        )}
         <TouchableOpacity
           testID="saved-screen-back-btn"
           onPress={() => navigation.goBack()}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          style={[styles.backBtn, { backgroundColor: colors.surfaceSubtle }]}>
-          <Text style={[styles.backBtnText, { color: colors.textPrimary }]}>← Back</Text>
+          style={styles.headerBackPill}>
+          <Text style={styles.headerBackText}>← Back</Text>
         </TouchableOpacity>
 
-        <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Saved Summaries</Text>
+        <Text style={styles.headerTitle}>Saved Summaries</Text>
 
-        <View
-          style={[
-            styles.viewToggle,
-            { borderColor: colors.border, backgroundColor: colors.background },
-          ]}>
+        <View style={styles.viewToggle}>
           <TouchableOpacity
             testID="saved-view-list-btn"
             accessibilityRole="button"
@@ -346,12 +400,12 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
             onPress={() => handleChangeViewMode('list')}
             style={[
               styles.viewToggleBtn,
-              viewMode === 'list' && { backgroundColor: accent },
+              viewMode === 'list' && styles.viewToggleBtnActive,
             ]}>
             <Text
               style={[
                 styles.viewToggleIcon,
-                { color: viewMode === 'list' ? '#FFFFFF' : colors.textSecondary },
+                { color: viewMode === 'list' ? colors.primary : 'rgba(255,255,255,0.85)' },
               ]}>
               ☰
             </Text>
@@ -363,12 +417,12 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
             onPress={() => handleChangeViewMode('grid')}
             style={[
               styles.viewToggleBtn,
-              viewMode === 'grid' && { backgroundColor: accent },
+              viewMode === 'grid' && styles.viewToggleBtnActive,
             ]}>
             <Text
               style={[
                 styles.viewToggleIcon,
-                { color: viewMode === 'grid' ? '#FFFFFF' : colors.textSecondary },
+                { color: viewMode === 'grid' ? colors.primary : 'rgba(255,255,255,0.85)' },
               ]}>
               ⊞
             </Text>
@@ -377,61 +431,80 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
       </View>
 
       {/* Search & Filters */}
-      <View style={styles.controlsWrap}>
-        <View
-          style={[
-            styles.searchWrap,
-            { backgroundColor: colors.card, borderColor: colors.border },
-          ]}>
-          <Text style={[styles.searchIcon, { color: colors.textMuted }]}>⌕</Text>
-          <TextInput
-            style={[styles.searchInput, { color: colors.textPrimary }]}
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search saved titles or notes…"
-            placeholderTextColor={colors.textMuted}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          {query.length > 0 && (
-            <TouchableOpacity
-              onPress={() => setQuery('')}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Text style={[styles.clearText, { color: colors.textMuted }]}>✕</Text>
-            </TouchableOpacity>
-          )}
-        </View>
+      {items.length > 0 && (
+        <View style={styles.controlsWrap}>
+          {/* Momentum Reward Banner */}
+          <View style={[styles.rewardBanner, { backgroundColor: colors.primary }]}>
+            <View pointerEvents="none" style={styles.rewardOrb} />
+            <View>
+              <Text style={styles.rewardEyebrow}>TIME RECLAIMED</Text>
+              <Text style={styles.rewardTitle}>
+                ~{totalMinutesSaved} minute{totalMinutesSaved === 1 ? '' : 's'} saved
+              </Text>
+            </View>
+            <View style={styles.rewardRight}>
+              <Text style={styles.rewardCount}>{items.length}</Text>
+              <Text style={styles.rewardCountLabel}>
+                digest{items.length === 1 ? '' : 's'}
+              </Text>
+            </View>
+          </View>
 
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.filterRow}>
-          {filters.map((f) => {
-            const active = filter === f.id;
-            return (
+          <View
+            style={[
+              styles.searchWrap,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}>
+            <Text style={[styles.searchIcon, { color: colors.textMuted }]}>⌕</Text>
+            <TextInput
+              style={[styles.searchInput, { color: colors.textPrimary }]}
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search saved titles or notes…"
+              placeholderTextColor={colors.textMuted}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            {query.length > 0 && (
               <TouchableOpacity
-                key={f.id}
-                activeOpacity={0.8}
-                onPress={() => setFilter(f.id)}
-                style={[
-                  styles.filterChip,
-                  {
-                    backgroundColor: active ? accentSoft : colors.card,
-                    borderColor: active ? accent : colors.border,
-                  },
-                ]}>
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    { color: active ? accent : colors.textSecondary },
-                  ]}>
-                  {f.label}
-                </Text>
+                onPress={() => setQuery('')}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                <Text style={[styles.clearText, { color: colors.textMuted }]}>✕</Text>
               </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-      </View>
+            )}
+          </View>
+
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.filterRow}>
+            {filters.map((f) => {
+              const active = filter === f.id;
+              return (
+                <TouchableOpacity
+                  key={f.id}
+                  activeOpacity={0.8}
+                  onPress={() => setFilter(f.id)}
+                  style={[
+                    styles.filterChip,
+                    {
+                      backgroundColor: active ? accentSoft : colors.card,
+                      borderColor: active ? accent : colors.border,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.filterChipText,
+                      { color: active ? accent : colors.textSecondary },
+                    ]}>
+                    {f.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      )}
 
       {/* Virtualized List / 2-Column Grid */}
       <FlatList
@@ -479,36 +552,58 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+    paddingBottom: 16,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    overflow: 'hidden',
+    position: 'relative',
     gap: 8,
+    shadowColor: '#4338CA',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
+    elevation: 6,
   },
-  backBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 6,
+  headerBackPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6.5,
     borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.30)',
+    zIndex: 1,
   },
-  backBtnText: {
+  headerBackText: {
     fontFamily: FontFamily.bold,
     fontSize: 12,
+    color: '#FFFFFF',
   },
   headerTitle: {
     fontFamily: FontFamily.extraBold,
-    fontSize: 15,
+    fontSize: 16,
+    color: '#FFFFFF',
+    letterSpacing: -0.2,
+    zIndex: 1,
   },
   viewToggle: {
     flexDirection: 'row',
-    borderRadius: 10,
+    borderRadius: 11,
     borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.30)',
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
     padding: 2,
     gap: 2,
+    zIndex: 1,
   },
   viewToggleBtn: {
     paddingHorizontal: 9,
     paddingVertical: 4,
-    borderRadius: 7,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  viewToggleBtnActive: {
+    backgroundColor: '#FFFFFF',
   },
   viewToggleIcon: {
     fontFamily: FontFamily.bold,
@@ -689,5 +784,145 @@ const styles = StyleSheet.create({
   metaSmall: {
     fontFamily: FontFamily.medium,
     fontSize: 11,
+  },
+  // ── Momentum & Delight: Reward Banner + Empty Vault ──────────────────────
+  rewardBanner: {
+    borderRadius: 20,
+    paddingHorizontal: 18,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  rewardOrb: {
+    position: 'absolute',
+    right: -30,
+    top: -40,
+    width: 120,
+    height: 120,
+    borderRadius: 60,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  rewardEyebrow: {
+    fontFamily: FontFamily.bold,
+    fontSize: 10.5,
+    letterSpacing: 0.7,
+    color: 'rgba(255, 255, 255, 0.85)',
+  },
+  rewardTitle: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 19,
+    color: '#FFFFFF',
+    marginTop: 2,
+    letterSpacing: -0.3,
+  },
+  rewardRight: {
+    alignItems: 'flex-end',
+  },
+  rewardCount: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 22,
+    color: '#FFFFFF',
+    lineHeight: 24,
+  },
+  rewardCountLabel: {
+    fontFamily: FontFamily.semiBold,
+    fontSize: 11,
+    color: 'rgba(255, 255, 255, 0.85)',
+  },
+  vaultEmptyWrap: {
+    alignItems: 'center',
+    paddingTop: 72,
+    paddingHorizontal: 20,
+    gap: 18,
+  },
+  stackPreviewWrap: {
+    width: 190,
+    height: 116,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stackBackCardLeft: {
+    position: 'absolute',
+    width: 148,
+    height: 82,
+    borderRadius: 20,
+    borderWidth: 1,
+    opacity: 0.55,
+    transform: [{ translateX: -18 }, { translateY: 10 }, { rotate: '-7deg' }],
+  },
+  stackBackCardRight: {
+    position: 'absolute',
+    width: 148,
+    height: 82,
+    borderRadius: 20,
+    borderWidth: 1,
+    opacity: 0.72,
+    transform: [{ translateX: 18 }, { translateY: 5 }, { rotate: '7deg' }],
+  },
+  stackFrontCard: {
+    width: 162,
+    height: 94,
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 13,
+    justifyContent: 'space-between',
+    shadowColor: '#6C47FF',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.14,
+    shadowRadius: 18,
+    elevation: 5,
+  },
+  stackFrontTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  stackLines: {
+    gap: 6,
+  },
+  stackLineLong: {
+    height: 8,
+    width: '82%',
+    borderRadius: 4,
+  },
+  stackLineShort: {
+    height: 8,
+    width: '56%',
+    borderRadius: 4,
+  },
+  vaultTextBlock: {
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: 280,
+  },
+  vaultTitle: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 20,
+    letterSpacing: -0.4,
+    textAlign: 'center',
+  },
+  vaultCtaBtn: {
+    height: 48,
+    paddingHorizontal: 26,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.28,
+    shadowRadius: 14,
+    elevation: 4,
+  },
+  vaultCtaText: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 14.5,
+    color: '#FFFFFF',
+  },
+  vaultFootnote: {
+    fontFamily: FontFamily.medium,
+    fontSize: 11.5,
+    marginTop: -6,
   },
 });

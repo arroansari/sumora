@@ -195,6 +195,18 @@ describe('React Native Screens', () => {
     expect(drawerTexts).toContain('More');
     expect(drawerTexts).toContain('Summarize →');
     expect(drawerTexts).toContain('0 / 100 words');
+    expect(drawerTexts).toContain('✦ Try Meeting Notes');
+
+    // Tap 1-tap starter chip and confirm text unlocks ready payoff state
+    const starterBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'starter-sample-meeting' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(starterBtn).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      starterBtn.props.onPress();
+    });
+    const afterSampleTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(afterSampleTexts.some((t: any) => typeof t === 'string' && t.includes('→ 20s'))).toBe(true);
 
     // Navigates to SavedSummaries stack screen (instead of opening a modal)
     const savedBtn = tree.root.findAll(

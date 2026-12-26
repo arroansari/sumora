@@ -9,12 +9,20 @@ import {
   Platform,
   ActivityIndicator,
   StyleSheet,
+  Image,
+  StatusBar,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../../context/ThemeContext';
 import { FontFamily } from '../../../theme/typography';
 import { TextSummaryStyle } from '../../../services/api';
-import { SUMMARY_STYLE_OPTIONS, MIN_SUMMARY_WORDS, MAX_SUMMARY_CHARS, countWords } from '../spaceCatalog';
+import {
+  SUMMARY_STYLE_OPTIONS,
+  MIN_SUMMARY_WORDS,
+  MAX_SUMMARY_CHARS,
+  countWords,
+  estimateMinutesSaved,
+} from '../spaceCatalog';
 
 interface TextEditorModalProps {
   visible: boolean;
@@ -37,71 +45,96 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
   onSummarize,
   onClose,
 }) => {
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, accentTheme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const accent = isDark ? '#38BDF8' : '#0284C7';
-  const accentSoft = isDark ? 'rgba(56, 189, 248, 0.18)' : '#E0F2FE';
+  const brandAccent = colors.primary;
+  const brandSoft = isDark ? 'rgba(139, 108, 255, 0.20)' : '#EDE9FF';
 
   const words = useMemo(() => (visible ? countWords(value) : 0), [visible, value]);
   const chars = value.length;
   const overLimit = chars > MAX_SUMMARY_CHARS;
   const underMinWords = words < MIN_SUMMARY_WORDS;
   const wordsNeeded = Math.max(0, MIN_SUMMARY_WORDS - words);
+  const progressPct = Math.min(100, Math.round((words / MIN_SUMMARY_WORDS) * 100));
+  const estMinutesSaved = useMemo(() => estimateMinutesSaved(words), [words]);
   const canSubmit = !submitting && !overLimit && !underMinWords;
 
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.container, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 12) }]}>
-        {/* Header */}
-        <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.card }]}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <StatusBar barStyle="light-content" />
+
+        {/* Seamless Status-Bar-Merged Gradient Header */}
+        <View
+          style={[
+            styles.header,
+            {
+              paddingTop: insets.top + 8,
+              backgroundColor: colors.sectionDark || colors.primary,
+            },
+          ]}>
+          {accentTheme.assets.header && (
+            <Image
+              source={accentTheme.assets.header}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+            />
+          )}
+
           <TouchableOpacity
             onPress={onClose}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            style={[styles.pillBtn, { backgroundColor: colors.surfaceSubtle }]}>
-            <Text style={[styles.pillBtnText, { color: colors.textPrimary }]}>Done</Text>
+            style={styles.headerPillBtn}>
+            <Text style={styles.headerPillText}>← Done</Text>
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Text Editor</Text>
+
+          <View style={styles.headerCenter}>
+            <Text style={styles.headerTitle}>Text Editor</Text>
+            <Text style={styles.headerSub}>
+              {words > 0 ? `${words.toLocaleString()} words` : 'Up to 300k chars'}
+            </Text>
+          </View>
+
           <TouchableOpacity
             onPress={() => onChangeText('')}
             disabled={value.length === 0 || submitting}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}>
-            <Text
-              style={[
-                styles.clearText,
-                { color: value.length > 0 ? colors.danger : colors.textMuted },
-              ]}>
-              Clear
-            </Text>
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            style={[styles.headerClearBtn, value.length === 0 && styles.headerClearDisabled]}>
+            <Text style={styles.headerClearText}>Clear</Text>
           </TouchableOpacity>
         </View>
 
         <KeyboardAvoidingView
           style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          keyboardVerticalOffset={Platform.OS === 'ios' ? 6 : 0}>
+          keyboardVerticalOffset={0}>
+          {/* Spacious Writing Canvas */}
           <View style={styles.editorWrap}>
-            <TextInput
+            <View
               style={[
-                styles.editorInput,
+                styles.editorCard,
                 {
-                  color: colors.textPrimary,
                   backgroundColor: colors.card,
                   borderColor: overLimit ? colors.danger : colors.border,
                 },
-              ]}
-              value={value}
-              onChangeText={onChangeText}
-              placeholder="Paste long articles, chapters, notes, emails, or transcripts here…"
-              placeholderTextColor={colors.textMuted}
-              multiline
-              textAlignVertical="top"
-              autoFocus
-              editable={!submitting}
-            />
+              ]}>
+              <TextInput
+                style={[styles.editorInput, { color: colors.textPrimary }]}
+                value={value}
+                onChangeText={onChangeText}
+                placeholder="Paste long articles, chapters, notes, emails, or meeting transcripts here…"
+                placeholderTextColor={colors.textMuted}
+                multiline
+                textAlignVertical="top"
+                autoFocus
+                editable={!submitting}
+              />
+            </View>
           </View>
 
+          {/* Momentum & Delight Footer */}
           <View
             style={[
               styles.footer,
@@ -111,6 +144,22 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
                 paddingBottom: Math.max(insets.bottom, 14),
               },
             ]}>
+            <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle }]}>
+              <View
+                style={[
+                  styles.progressFill,
+                  {
+                    width: `${progressPct}%`,
+                    backgroundColor: overLimit
+                      ? colors.danger
+                      : !underMinWords
+                        ? colors.success
+                        : brandAccent,
+                  },
+                ]}
+              />
+            </View>
+
             <View style={styles.metaRow}>
               <Text
                 style={[
@@ -118,22 +167,20 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
                   {
                     color: overLimit
                       ? colors.danger
-                      : underMinWords && words > 0
-                      ? colors.warning
-                      : colors.textMuted,
+                      : !underMinWords
+                        ? colors.success
+                        : colors.textMuted,
                   },
                 ]}>
-                {underMinWords
-                  ? `${words} / ${MIN_SUMMARY_WORDS} min words · ${chars.toLocaleString()} chars`
-                  : `${words.toLocaleString()} words · ${chars.toLocaleString()} / ${MAX_SUMMARY_CHARS.toLocaleString()} chars`}
+                {overLimit
+                  ? `${chars.toLocaleString()} / ${MAX_SUMMARY_CHARS.toLocaleString()} chars (over limit)`
+                  : !underMinWords
+                    ? `~${Math.max(1, estMinutesSaved)} min read → 20 sec digest`
+                    : `${words} / ${MIN_SUMMARY_WORDS} min words · ${chars.toLocaleString()} chars`}
               </Text>
-              {overLimit ? (
-                <Text style={[styles.limitWarn, { color: colors.danger }]}>Too long</Text>
-              ) : underMinWords && words > 0 ? (
-                <Text style={[styles.limitWarn, { color: colors.warning }]}>
-                  +{wordsNeeded} needed
-                </Text>
-              ) : null}
+              {!overLimit && underMinWords && words > 0 && (
+                <Text style={[styles.limitWarn, { color: brandAccent }]}>+{wordsNeeded} more</Text>
+              )}
             </View>
 
             <View style={styles.styleRow}>
@@ -147,14 +194,14 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
                     style={[
                       styles.styleChip,
                       {
-                        backgroundColor: active ? accentSoft : colors.background,
-                        borderColor: active ? accent : colors.border,
+                        backgroundColor: active ? brandSoft : colors.background,
+                        borderColor: active ? brandAccent : colors.border,
                       },
                     ]}>
                     <Text
                       style={[
                         styles.styleChipText,
-                        { color: active ? accent : colors.textSecondary },
+                        { color: active ? brandAccent : colors.textSecondary },
                       ]}>
                       {opt.label}
                     </Text>
@@ -169,7 +216,7 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
               onPress={onSummarize}
               style={[
                 styles.ctaBtn,
-                { backgroundColor: accent },
+                { backgroundColor: brandAccent, shadowColor: brandAccent },
                 !canSubmit && styles.ctaDisabled,
               ]}>
               {submitting ? (
@@ -179,8 +226,8 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
                   {overLimit
                     ? 'Text Exceeds Limit'
                     : underMinWords && words > 0
-                    ? `Add ${wordsNeeded} More Word${wordsNeeded === 1 ? '' : 's'}`
-                    : 'Summarize Text →'}
+                      ? `Add ${wordsNeeded} More Word${wordsNeeded === 1 ? '' : 's'}`
+                      : 'Summarize Text →'}
                 </Text>
               )}
             </TouchableOpacity>
@@ -198,41 +245,79 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+    paddingHorizontal: 16,
+    paddingBottom: 15,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    overflow: 'hidden',
+    position: 'relative',
+    shadowColor: '#4338CA',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
+    elevation: 6,
   },
-  pillBtn: {
-    paddingHorizontal: 13,
-    paddingVertical: 6,
+  headerPillBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6.5,
     borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.30)',
+    zIndex: 1,
   },
-  pillBtnText: {
+  headerPillText: {
     fontFamily: FontFamily.bold,
-    fontSize: 12.5,
+    fontSize: 12,
+    color: '#FFFFFF',
+  },
+  headerCenter: {
+    alignItems: 'center',
+    zIndex: 1,
   },
   headerTitle: {
     fontFamily: FontFamily.extraBold,
-    fontSize: 15,
+    fontSize: 16,
+    color: '#FFFFFF',
+    letterSpacing: -0.2,
   },
-  clearText: {
+  headerSub: {
+    fontFamily: FontFamily.medium,
+    fontSize: 11,
+    color: 'rgba(255, 255, 255, 0.80)',
+    marginTop: 1,
+  },
+  headerClearBtn: {
+    paddingHorizontal: 12,
+    paddingVertical: 6.5,
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+    zIndex: 1,
+  },
+  headerClearDisabled: {
+    opacity: 0.45,
+  },
+  headerClearText: {
     fontFamily: FontFamily.bold,
-    fontSize: 13,
-    minWidth: 42,
-    textAlign: 'right',
+    fontSize: 12,
+    color: '#FFFFFF',
   },
   editorWrap: {
     flex: 1,
     padding: 14,
   },
+  editorCard: {
+    flex: 1,
+    borderRadius: 22,
+    borderWidth: 1,
+    padding: 16,
+  },
   editorInput: {
     flex: 1,
-    borderRadius: 18,
-    borderWidth: 1,
-    padding: 14,
     fontFamily: FontFamily.regular,
     fontSize: 14.5,
     lineHeight: 22,
+    padding: 0,
   },
   footer: {
     borderTopWidth: 1,
@@ -240,13 +325,22 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     gap: 10,
   },
+  progressTrack: {
+    height: 4,
+    borderRadius: 999,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+  },
   metaRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   counterText: {
-    fontFamily: FontFamily.medium,
+    fontFamily: FontFamily.semiBold,
     fontSize: 12,
   },
   limitWarn: {
@@ -258,10 +352,11 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   styleChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 11,
     borderWidth: 1,
+    alignItems: 'center',
   },
   styleChipText: {
     fontFamily: FontFamily.bold,
@@ -272,9 +367,13 @@ const styles = StyleSheet.create({
     borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    elevation: 4,
   },
   ctaDisabled: {
-    opacity: 0.65,
+    opacity: 0.42,
   },
   ctaText: {
     fontFamily: FontFamily.extraBold,

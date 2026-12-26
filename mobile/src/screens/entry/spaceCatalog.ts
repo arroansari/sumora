@@ -155,6 +155,27 @@ export const MULTI_INPUT_OPTIONS: MultiInputOption[] = [
 export const MIN_SUMMARY_WORDS = 100;
 export const MAX_SUMMARY_CHARS = 300000;
 
+export function estimateMinutesSaved(wordCount: number): number {
+  if (!wordCount || wordCount < 50) return 0;
+  const fullReadMinutes = wordCount / 220;
+  return Math.max(1, Math.round(fullReadMinutes - 0.3));
+}
+
+export const DIGEST_STARTER_SAMPLES: Array<{ id: 'meeting' | 'article'; label: string; text: string }> = [
+  {
+    id: 'meeting',
+    label: '✦ Try Meeting Notes',
+    text:
+      'Q1 Product Launch Sync: Release is shifting to January 20 to give QA two extra weeks for iOS and Android push notification verification in staging. Marketing needs updated App Store screenshots and onboarding headlines by January 10 to stay on track for store review. Infrastructure update: adding Redis feed caching lowered p95 API latency by 38 percent across home timeline requests while keeping memory headroom safely within cluster thresholds. Owners and next steps: Arman will finalize the new Entry Hub and Digest experience, Priya will refine onboarding copy and empty-state guidance, and DevOps will validate staging autoscaling limits before launch week. Risk review flagged no critical blockers.',
+  },
+  {
+    id: 'article',
+    label: '↗ Sample Article',
+    text:
+      'Modern knowledge workers spend nearly four hours each week reading long reports, community threads, and newsletters that often hold only a few minutes of truly actionable signal. Cognitive load rises sharply when raw text arrives without hierarchy, clear conclusions, or separated facts. Effective summarization tools do more than trim sentences: they surface core mental models, pull out concrete decisions and deadlines, and preserve original context so readers can act with confidence. Combined with instant offline bookmarking, search, and lightweight organization, structured digests transform scattered daily reading into a calm, dependable personal knowledge vault you actually revisit.',
+  },
+];
+
 /**
  * Zero-allocation O(n) word counter. Avoids allocating a 50k-element array
  * on every keystroke when editing long pasted texts (up to 300k chars).

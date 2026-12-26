@@ -8,6 +8,8 @@ import {
   Share,
   ActivityIndicator,
   StyleSheet,
+  Image,
+  StatusBar,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../../../context/ThemeContext';
@@ -42,10 +44,10 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
   onChangeStyle,
   onClose,
 }) => {
-  const { colors, isDark } = useAppTheme();
+  const { colors, isDark, accentTheme } = useAppTheme();
   const insets = useSafeAreaInsets();
-  const accent = isDark ? '#38BDF8' : '#0284C7';
-  const accentSoft = isDark ? 'rgba(56, 189, 248, 0.18)' : '#E0F2FE';
+  const accent = colors.primary;
+  const accentSoft = isDark ? 'rgba(139, 108, 255, 0.20)' : '#EDE9FF';
 
   const handleShare = useCallback(async () => {
     if (!result) return;
@@ -64,17 +66,33 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
   if (!visible) return null;
 
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-      <View style={[styles.container, { backgroundColor: colors.background, paddingTop: Math.max(insets.top, 12) }]}>
-        {/* Header */}
-        <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.card }]}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+      <View style={[styles.container, { backgroundColor: colors.background }]}>
+        <StatusBar barStyle="light-content" />
+
+        {/* Seamless Status-Bar-Merged Gradient Header */}
+        <View
+          style={[
+            styles.header,
+            {
+              paddingTop: insets.top + 8,
+              backgroundColor: colors.sectionDark || colors.primary,
+            },
+          ]}>
+          {accentTheme.assets.header && (
+            <Image
+              source={accentTheme.assets.header}
+              style={StyleSheet.absoluteFill}
+              resizeMode="cover"
+            />
+          )}
           <TouchableOpacity
             onPress={onClose}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-            style={[styles.pillBtn, { backgroundColor: colors.surfaceSubtle }]}>
-            <Text style={[styles.pillBtnText, { color: colors.textPrimary }]}>Close</Text>
+            style={styles.pillBtn}>
+            <Text style={styles.pillBtnText}>← Close</Text>
           </TouchableOpacity>
-          <Text style={[styles.headerTitle, { color: accent }]}>
+          <Text style={styles.headerTitle}>
             {savedBadge ? '✓ Saved Summary' : '✦ AI Summary'}
           </Text>
           {onTogglePin ? (
@@ -82,12 +100,12 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
               onPress={onTogglePin}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={styles.pinHeaderBtn}>
-              <Text style={[styles.pinHeaderIcon, { color: isPinned ? '#F59E0B' : colors.textMuted }]}>
+              <Text style={[styles.pinHeaderIcon, { color: isPinned ? '#FBBF24' : 'rgba(255,255,255,0.85)' }]}>
                 {isPinned ? '★' : '☆'}
               </Text>
             </TouchableOpacity>
           ) : (
-            <Text style={[styles.readTimeText, { color: colors.textMuted }]}>
+            <Text style={styles.readTimeText}>
               {result?.estimatedReadTime || ''}
             </Text>
           )}
@@ -214,32 +232,50 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 18,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
+    paddingHorizontal: 16,
+    paddingBottom: 15,
+    borderBottomLeftRadius: 28,
+    borderBottomRightRadius: 28,
+    overflow: 'hidden',
+    position: 'relative',
+    shadowColor: '#4338CA',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.24,
+    shadowRadius: 12,
+    elevation: 6,
   },
   pillBtn: {
     paddingHorizontal: 12,
-    paddingVertical: 6,
+    paddingVertical: 6.5,
     borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.30)',
+    zIndex: 1,
   },
   pillBtnText: {
     fontFamily: FontFamily.bold,
     fontSize: 12,
+    color: '#FFFFFF',
   },
   headerTitle: {
     fontFamily: FontFamily.extraBold,
-    fontSize: 14,
+    fontSize: 15,
+    color: '#FFFFFF',
+    zIndex: 1,
   },
   readTimeText: {
-    fontFamily: FontFamily.medium,
-    fontSize: 12,
+    fontFamily: FontFamily.semiBold,
+    fontSize: 11.5,
+    color: 'rgba(255, 255, 255, 0.85)',
     minWidth: 60,
     textAlign: 'right',
+    zIndex: 1,
   },
   pinHeaderBtn: {
     minWidth: 44,
     alignItems: 'flex-end',
+    zIndex: 1,
   },
   pinHeaderIcon: {
     fontSize: 20,

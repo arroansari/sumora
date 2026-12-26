@@ -693,6 +693,61 @@ export const createEntryHubStyles = (colors: ThemeColors, isDark: boolean) =>
       fontSize: 12.5,
       color: colors.textPrimary,
     },
+    // ── Momentum & Delight additions ─────────────────────────────────────────
+    starterRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 8,
+      paddingTop: 10,
+    },
+    starterChip: {
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+      borderRadius: 999,
+    },
+    starterChipText: {
+      fontFamily: FontFamily.bold,
+      fontSize: 11.5,
+    },
+    studioClearRow: {
+      alignItems: 'flex-end',
+      paddingTop: 6,
+    },
+    studioClearText: {
+      fontFamily: FontFamily.bold,
+      fontSize: 11.5,
+      color: colors.textMuted,
+    },
+    studioBottomGroup: {
+      gap: 10,
+    },
+    progressTrack: {
+      height: 4,
+      borderRadius: 999,
+      backgroundColor: isDark ? colors.surfaceSubtle : '#ECEEF5',
+      overflow: 'hidden',
+    },
+    progressFill: {
+      height: '100%',
+      borderRadius: 999,
+    },
+    studioSubmitBtnVivid: {
+      paddingHorizontal: 18,
+      height: 42,
+      borderRadius: 14,
+      alignItems: 'center',
+      justifyContent: 'center',
+      shadowOffset: { width: 0, height: 6 },
+      shadowOpacity: 0.30,
+      shadowRadius: 12,
+      elevation: 4,
+    },
+    studioSubmitBtnVividText: {
+      fontFamily: FontFamily.extraBold,
+      fontSize: 13,
+      color: '#FFFFFF',
+      letterSpacing: 0.1,
+    },
     railLabel: {
       fontFamily: FontFamily.semiBold,
       fontSize: 12,

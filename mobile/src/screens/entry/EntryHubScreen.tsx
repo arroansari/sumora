@@ -17,6 +17,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../context/ThemeContext';
+import { FontFamily } from '../../theme/typography';
 import { usePlatform } from '../../context/PlatformContext';
 import { videosApi, aiApi, TextSummaryResult, TextSummaryStyle } from '../../services/api';
 import { SpaceIcon } from '../../components/atoms/SpaceIcon';
@@ -26,10 +27,12 @@ import {
   ENTRY_SPACES,
   MULTI_INPUT_OPTIONS,
   SUMMARY_STYLE_OPTIONS,
+  DIGEST_STARTER_SAMPLES,
   MIN_SUMMARY_WORDS,
   MAX_SUMMARY_CHARS,
   MultiInputKind,
   countWords,
+  estimateMinutesSaved,
   getEntrySpaceMeta,
   detectSpaceFromInput,
 } from './spaceCatalog';
@@ -55,7 +58,7 @@ const TOOLS_ACCENT = '#0284C7';
 const TOOLS_SOFT_LIGHT = '#E0F2FE';
 const TOOLS_SOFT_DARK = 'rgba(2, 132, 199, 0.22)';
 
-export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) => {
+export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, route }) => {
   const { colors, isDark } = useAppTheme();
   const { activeSpace, setActiveSpace } = usePlatform();
   const insets = useSafeAreaInsets();
@@ -87,6 +90,14 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
   const cardTranslateY = useRef(new Animated.Value(0)).current;
   // In-session cache so toggling TL;DR ↔ Bullets ↔ Actions ↔ ELI5 is 0ms instant
   const styleResultCacheRef = useRef<Map<string, TextSummaryResult>>(new Map());
+
+  useEffect(() => {
+    if (route?.params?.openDigest) {
+      setSelectedRail('TOOLS');
+      setStudioTab('text');
+      setActiveInputKind('text');
+    }
+  }, [route?.params?.openDigest]);
 
   useEffect(() => {
     setSelectedRail((prev) => (prev === 'TOOLS' ? prev : activeSpace));
@@ -125,6 +136,10 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
   const isTextTooLong =
     isToolsMode && studioTab === 'text' && pasteTextInput.length > MAX_SUMMARY_CHARS;
   const isUrlEmpty = isToolsMode && studioTab === 'url' && !articleUrlInput.trim();
+  const wordProgressPct = Math.min(100, Math.round((wordCount / MIN_SUMMARY_WORDS) * 100));
+  const estMinutesSaved = useMemo(() => estimateMinutesSaved(wordCount), [wordCount]);
+  const isDigestReady = isToolsMode && studioTab === 'text' && !isTextTooShort && !isTextTooLong;
+
   const isCtaDisabled = submitting || isTextTooShort || isTextTooLong || isUrlEmpty || (isToolsMode && studioTab === 'more');
 
   const animateFocusTransition = useCallback(() => {
@@ -386,10 +401,12 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         keyboardVerticalOffset={Platform.OS === 'ios' ? 4 : 0}>
         <View style={[styles.body, { paddingBottom: Math.max(insets.bottom, 16) }]}>
           <View style={styles.introRow}>
-            <Text style={styles.introHeadline}>Choose your focus</Text>
+            <Text style={styles.introHeadline}>
+              {isToolsMode ? 'Turn walls of text into gold' : 'Choose your focus'}
+            </Text>
             <Text style={styles.introSub}>
               {isToolsMode
-                ? 'Paste notes, text, or an article link for an instant summary.'
+                ? 'Save minutes every single time you read.'
                 : 'Select one space at a time to dive right in.'}
             </Text>
           </View>
@@ -404,11 +421,16 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
                 transform: [{ translateY: cardTranslateY }],
               },
             ]}>
-            <View pointerEvents="none" style={[styles.ambientGlow, { backgroundColor: activeAccent }]} />
-            <View
-              pointerEvents="none"
-              style={[styles.ambientGlowInner, { backgroundColor: activeAccent }]}
-            />
+            {/* Clean surface in Digest mode (no harsh arc behind Expand) */}
+            {!isToolsMode && (
+              <>
+                <View pointerEvents="none" style={[styles.ambientGlow, { backgroundColor: activeAccent }]} />
+                <View
+                  pointerEvents="none"
+                  style={[styles.ambientGlowInner, { backgroundColor: activeAccent }]}
+                />
+              </>
+            )}
 
             {isToolsMode ? (
               <View style={styles.studioContainer}>
@@ -520,100 +542,166 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
                         if (styleMenuOpen) setStyleMenuOpen(false);
                         setPasteTextInput(v);
                       }}
-                      placeholder={`Paste or type at least ${MIN_SUMMARY_WORDS} words — notes, emails, essays, or transcripts…`}
+                      placeholder={`Paste at least ${MIN_SUMMARY_WORDS} words — notes, emails, or long articles…`}
                       placeholderTextColor={colors.textMuted}
                       multiline
                       textAlignVertical="top"
                       editable={!submitting}
                     />
+                    {pasteTextInput.length === 0 ? (
+                      <View style={styles.starterRow}>
+                        {DIGEST_STARTER_SAMPLES.map((sample) => (
+                          <TouchableOpacity
+                            key={sample.id}
+                            testID={`starter-sample-${sample.id}`}
+                            activeOpacity={0.8}
+                            onPress={() => {
+                              setStyleMenuOpen(false);
+                              setPasteTextInput(sample.text);
+                            }}
+                            style={[
+                              styles.starterChip,
+                              sample.id === 'meeting'
+                                ? { backgroundColor: isDark ? 'rgba(139,108,255,0.20)' : '#EDE9FF' }
+                                : { backgroundColor: colors.surfaceSubtle, borderWidth: 1, borderColor: colors.border },
+                            ]}>
+                            <Text
+                              style={[
+                                styles.starterChipText,
+                                sample.id === 'meeting'
+                                  ? { color: isDark ? '#A78BFA' : '#6C47FF' }
+                                  : { color: colors.textSecondary },
+                              ]}>
+                              {sample.label}
+                            </Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
+                    ) : (
+                      <View style={styles.studioClearRow}>
+                        <TouchableOpacity
+                          onPress={() => setPasteTextInput('')}
+                          hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}>
+                          <Text style={styles.studioClearText}>Clear</Text>
+                        </TouchableOpacity>
+                      </View>
+                    )}
                   </View>
                 )}
 
-                {/* Unified Bottom Toolbar */}
+                {/* Goal-Gradient Progress Bar + Unified Bottom Toolbar */}
                 {studioTab !== 'more' && (
-                  <View style={styles.studioFooter}>
-                    {styleMenuOpen && (
-                      <View style={styles.studioStylePopover}>
-                        {SUMMARY_STYLE_OPTIONS.map((opt) => {
-                          const selected = opt.id === summaryStyle;
-                          return (
-                            <TouchableOpacity
-                              key={opt.id}
-                              activeOpacity={0.8}
-                              onPress={() => {
-                                setSummaryStyle(opt.id);
-                                setStyleMenuOpen(false);
-                              }}
-                              style={[
-                                styles.studioStyleOption,
-                                selected && { backgroundColor: activeSoftBg },
-                              ]}>
-                              <Text
-                                style={[
-                                  styles.studioStyleOptionText,
-                                  selected && { color: activeAccent },
-                                ]}>
-                                {opt.label}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
+                  <View style={styles.studioBottomGroup}>
+                    {studioTab === 'text' && (
+                      <View style={styles.progressTrack}>
+                        <View
+                          style={[
+                            styles.progressFill,
+                            {
+                              width: `${wordProgressPct}%`,
+                              backgroundColor: isTextTooLong
+                                ? colors.danger
+                                : isDigestReady
+                                  ? colors.success
+                                  : colors.primary,
+                            },
+                          ]}
+                        />
                       </View>
                     )}
 
-                    <View style={styles.studioFooterLeft}>
-                      <TouchableOpacity
-                        testID="studio-format-btn"
-                        activeOpacity={0.8}
-                        onPress={() => setStyleMenuOpen((prev) => !prev)}
-                        style={styles.studioFormatBtn}>
-                        <Text style={styles.studioFormatBtnText}>
-                          {SUMMARY_STYLE_OPTIONS.find((s) => s.id === summaryStyle)?.label || 'TL;DR'}
-                        </Text>
-                        <Text style={styles.studioFormatCaret}>⌄</Text>
-                      </TouchableOpacity>
-
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.studioWordHint,
-                          studioTab === 'text' && isTextTooLong
-                            ? { color: colors.danger }
-                            : studioTab === 'text' && isTextTooShort && wordCount > 0
-                              ? { color: colors.warning }
-                              : null,
-                        ]}>
-                        {studioTab === 'url'
-                          ? articleUrlInput.trim()
-                            ? 'Ready'
-                            : 'Paste URL'
-                          : isTextTooShort
-                            ? `${wordCount} / ${MIN_SUMMARY_WORDS} words`
-                            : `${wordCount.toLocaleString()} words`}
-                      </Text>
-                    </View>
-
-                    <TouchableOpacity
-                      activeOpacity={0.86}
-                      disabled={isCtaDisabled}
-                      accessibilityRole="button"
-                      accessibilityState={{ disabled: isCtaDisabled }}
-                      accessibilityLabel="Summarize"
-                      testID="entry-hub-cta"
-                      onPress={() => {
-                        setStyleMenuOpen(false);
-                        handleOpenSpace();
-                      }}
-                      style={[
-                        styles.studioSubmitBtn,
-                        isCtaDisabled && styles.studioSubmitBtnDisabled,
-                      ]}>
-                      {submitting ? (
-                        <ActivityIndicator size="small" color={isDark ? '#120E2E' : '#FFFFFF'} />
-                      ) : (
-                        <Text style={styles.studioSubmitBtnText}>Summarize →</Text>
+                    <View style={styles.studioFooter}>
+                      {styleMenuOpen && (
+                        <View style={styles.studioStylePopover}>
+                          {SUMMARY_STYLE_OPTIONS.map((opt) => {
+                            const selected = opt.id === summaryStyle;
+                            return (
+                              <TouchableOpacity
+                                key={opt.id}
+                                activeOpacity={0.8}
+                                onPress={() => {
+                                  setSummaryStyle(opt.id);
+                                  setStyleMenuOpen(false);
+                                }}
+                                style={[
+                                  styles.studioStyleOption,
+                                  selected && { backgroundColor: activeSoftBg },
+                                ]}>
+                                <Text
+                                  style={[
+                                    styles.studioStyleOptionText,
+                                    selected && { color: activeAccent },
+                                  ]}>
+                                  {opt.label}
+                                </Text>
+                              </TouchableOpacity>
+                            );
+                          })}
+                        </View>
                       )}
-                    </TouchableOpacity>
+
+                      <View style={styles.studioFooterLeft}>
+                        <TouchableOpacity
+                          testID="studio-format-btn"
+                          activeOpacity={0.8}
+                          onPress={() => setStyleMenuOpen((prev) => !prev)}
+                          style={styles.studioFormatBtn}>
+                          <Text style={styles.studioFormatBtnText}>
+                            {SUMMARY_STYLE_OPTIONS.find((s) => s.id === summaryStyle)?.label || 'TL;DR'}
+                          </Text>
+                          <Text style={styles.studioFormatCaret}>⌄</Text>
+                        </TouchableOpacity>
+
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.studioWordHint,
+                            studioTab === 'text' && isTextTooLong
+                              ? { color: colors.danger }
+                              : isDigestReady
+                                ? { color: colors.success, fontFamily: FontFamily.bold }
+                                : studioTab === 'text' && isTextTooShort && wordCount > 0
+                                  ? { color: colors.primary }
+                                  : null,
+                          ]}>
+                          {studioTab === 'url'
+                            ? articleUrlInput.trim()
+                              ? 'Ready'
+                              : 'Paste URL'
+                            : isTextTooLong
+                              ? 'Too long'
+                              : isDigestReady
+                                ? `~${Math.max(1, estMinutesSaved)}m → 20s`
+                                : `${wordCount} / ${MIN_SUMMARY_WORDS} words`}
+                        </Text>
+                      </View>
+
+                      <TouchableOpacity
+                        activeOpacity={0.86}
+                        disabled={isCtaDisabled}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: isCtaDisabled }}
+                        accessibilityLabel="Summarize"
+                        testID="entry-hub-cta"
+                        onPress={() => {
+                          setStyleMenuOpen(false);
+                          handleOpenSpace();
+                        }}
+                        style={[
+                          styles.studioSubmitBtnVivid,
+                          {
+                            backgroundColor: colors.primary,
+                            shadowColor: colors.primary,
+                          },
+                          isCtaDisabled && styles.studioSubmitBtnDisabled,
+                        ]}>
+                        {submitting ? (
+                          <ActivityIndicator size="small" color="#FFFFFF" />
+                        ) : (
+                          <Text style={styles.studioSubmitBtnVividText}>Summarize →</Text>
+                        )}
+                      </TouchableOpacity>
+                    </View>
                   </View>
                 )}
               </View>
