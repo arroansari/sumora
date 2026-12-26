@@ -5,6 +5,8 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../types/navigation.types';
 import { TabNavigator } from './TabNavigator';
 import { AuthNavigator } from './AuthNavigator';
+import { EntryHubScreen } from '../screens/entry/EntryHubScreen';
+import { SavedSummariesScreen } from '../screens/entry/SavedSummariesScreen';
 import { SummaryDetailScreen } from '../screens/summaries/SummaryDetailScreen';
 import { ChannelDetailScreen } from '../screens/channel/ChannelDetailScreen';
 import { useAppTheme } from '../context/ThemeContext';
@@ -131,7 +133,7 @@ export const RootNavigator: React.FC = () => {
   return (
     <NavigationContainer ref={navigationRef} theme={navTheme}>
       <Stack.Navigator
-        initialRouteName={isAuthenticated ? 'MainTabs' : 'Auth'}
+        initialRouteName={isAuthenticated ? 'EntryHub' : 'Auth'}
         screenOptions={{
           headerStyle: { backgroundColor: colors.surface },
           headerTintColor: colors.primary,
@@ -143,9 +145,19 @@ export const RootNavigator: React.FC = () => {
         ) : (
           <>
             <Stack.Screen
+              name="EntryHub"
+              component={EntryHubScreen}
+              options={{ headerShown: false, animation: 'fade' }}
+            />
+            <Stack.Screen
+              name="SavedSummaries"
+              component={SavedSummariesScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
               name="MainTabs"
               component={TabNavigator}
-              options={{ headerShown: false }}
+              options={{ headerShown: false, animation: 'fade' }}
             />
             <Stack.Screen
               name="SummaryDetail"

@@ -15,6 +15,21 @@ class MockAIProvider extends BaseAIProvider {
   }
 
   async generateStructuredJson({ prompt }) {
+    // Universal text / article summarizer prompt
+    if (prompt.includes('STYLE_PRESET:')) {
+      return {
+        title: 'Mock Text Summary',
+        overview: 'This is a concise summary generated from the pasted text.',
+        bullets: [
+          'First key point grounded directly in the source text.',
+          'Second key point capturing the main takeaway.',
+        ],
+        actionItems: prompt.includes('STYLE_PRESET: actions')
+          ? ['Review the extracted action items and assign owners.']
+          : [],
+      };
+    }
+
     // If Reddit debate prompt, return 4-part consensus format
     if (prompt.includes('Reddit') || prompt.includes('consensus') || prompt.includes('takeaways')) {
       return {

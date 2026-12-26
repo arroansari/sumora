@@ -1,0 +1,632 @@
+import React, { useState, useMemo, useCallback } from 'react';
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  StatusBar,
+  Alert,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
+import { NativeStackScreenProps } from '@react-navigation/native-stack';
+import { useAppTheme } from '../../context/ThemeContext';
+import { FontFamily } from '../../theme/typography';
+import { TextSummaryStyle } from '../../services/api';
+import { RootStackParamList } from '../../types/navigation.types';
+import { TextSummaryModal } from './components/TextSummaryModal';
+import {
+  SavedTextSummaryItem,
+  SavedViewMode,
+  loadSavedSummaries,
+  togglePinSummary,
+  deleteSavedSummary,
+  loadPreferredViewMode,
+  savePreferredViewMode,
+  formatSavedDate,
+} from './savedSummariesStorage';
+
+type LibraryFilter = 'all' | 'pinned' | 'text' | 'url';
+type Props = NativeStackScreenProps<RootStackParamList, 'SavedSummaries'>;
+
+const STYLE_BADGE_MAP: Record<
+  TextSummaryStyle,
+  { label: string; colorLight: string; bgLight: string; colorDark: string; bgDark: string }
+> = {
+  tldr: {
+    label: 'TL;DR',
+    colorLight: '#0284C7',
+    bgLight: '#E0F2FE',
+    colorDark: '#38BDF8',
+    bgDark: 'rgba(56, 189, 248, 0.18)',
+  },
+  bullets: {
+    label: 'Bullets',
+    colorLight: '#6C47FF',
+    bgLight: '#EDE9FF',
+    colorDark: '#A78BFA',
+    bgDark: 'rgba(139, 108, 255, 0.20)',
+  },
+  actions: {
+    label: 'Actions',
+    colorLight: '#D97706',
+    bgLight: '#FEF3C7',
+    colorDark: '#FBBF24',
+    bgDark: 'rgba(245, 158, 11, 0.18)',
+  },
+  eli5: {
+    label: 'ELI5',
+    colorLight: '#059669',
+    bgLight: '#D1FAE5',
+    colorDark: '#34D399',
+    bgDark: 'rgba(16, 185, 129, 0.18)',
+  },
+};
+
+export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
+  const { colors, isDark } = useAppTheme();
+  const insets = useSafeAreaInsets();
+  const accent = isDark ? '#38BDF8' : '#0284C7';
+  const accentSoft = isDark ? 'rgba(56, 189, 248, 0.18)' : '#E0F2FE';
+
+  const [items, setItems] = useState<SavedTextSummaryItem[]>([]);
+  const [viewMode, setViewMode] = useState<SavedViewMode>('grid');
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<LibraryFilter>('all');
+  const [selectedItem, setSelectedItem] = useState<SavedTextSummaryItem | null>(null);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadSavedSummaries().then(setItems).catch(() => {});
+      loadPreferredViewMode().then(setViewMode).catch(() => {});
+    }, [])
+  );
+
+  const handleChangeViewMode = useCallback((mode: SavedViewMode) => {
+    setViewMode(mode);
+    savePreferredViewMode(mode).catch(() => {});
+  }, []);
+
+  const handleTogglePin = useCallback(async (id: string) => {
+    const next = await togglePinSummary(id);
+    setItems(next);
+    setSelectedItem((prev) => (prev && prev.id === id ? next.find((it) => it.id === id) || null : prev));
+  }, []);
+
+  const handleDelete = useCallback((id: string) => {
+    Alert.alert('Delete Summary?', 'This saved summary will be removed from your library.', [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          const next = await deleteSavedSummary(id);
+          setItems(next);
+          setSelectedItem(null);
+        },
+      },
+    ]);
+  }, []);
+
+  const filteredItems = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return [...items]
+      .sort((a, b) => {
+        if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+        return b.createdAt.localeCompare(a.createdAt);
+      })
+      .filter((it) => {
+        if (filter === 'pinned' && !it.pinned) return false;
+        if (filter === 'text' && it.sourceType !== 'text') return false;
+        if (filter === 'url' && it.sourceType !== 'url') return false;
+        if (q) {
+          const haystack = [it.title, it.overview, ...it.bullets, ...it.actionItems]
+            .join(' ')
+            .toLowerCase();
+          if (!haystack.includes(q)) return false;
+        }
+        return true;
+      });
+  }, [items, query, filter]);
+
+  const filters: Array<{ id: LibraryFilter; label: string }> = [
+    { id: 'all', label: `All (${items.length})` },
+    { id: 'pinned', label: '★ Pinned' },
+    { id: 'text', label: 'Text' },
+    { id: 'url', label: 'Article' },
+  ];
+
+  const getStyleColors = (style: TextSummaryStyle) => {
+    const meta = STYLE_BADGE_MAP[style] || STYLE_BADGE_MAP.tldr;
+    return {
+      label: meta.label,
+      color: isDark ? meta.colorDark : meta.colorLight,
+      bg: isDark ? meta.bgDark : meta.bgLight,
+    };
+  };
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background, paddingTop: insets.top }]}>
+      <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
+
+      {/* Full-Screen Navigation Header */}
+      <View style={[styles.header, { borderBottomColor: colors.border, backgroundColor: colors.card }]}>
+        <TouchableOpacity
+          testID="saved-screen-back-btn"
+          onPress={() => navigation.goBack()}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          style={[styles.backBtn, { backgroundColor: colors.surfaceSubtle }]}>
+          <Text style={[styles.backBtnText, { color: colors.textPrimary }]}>← Back</Text>
+        </TouchableOpacity>
+
+        <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Saved Summaries</Text>
+
+        <View
+          style={[
+            styles.viewToggle,
+            { borderColor: colors.border, backgroundColor: colors.background },
+          ]}>
+          <TouchableOpacity
+            testID="saved-view-list-btn"
+            accessibilityRole="button"
+            accessibilityLabel="List view"
+            onPress={() => handleChangeViewMode('list')}
+            style={[
+              styles.viewToggleBtn,
+              viewMode === 'list' && { backgroundColor: accent },
+            ]}>
+            <Text
+              style={[
+                styles.viewToggleIcon,
+                { color: viewMode === 'list' ? '#FFFFFF' : colors.textSecondary },
+              ]}>
+              ☰
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="saved-view-grid-btn"
+            accessibilityRole="button"
+            accessibilityLabel="Grid view"
+            onPress={() => handleChangeViewMode('grid')}
+            style={[
+              styles.viewToggleBtn,
+              viewMode === 'grid' && { backgroundColor: accent },
+            ]}>
+            <Text
+              style={[
+                styles.viewToggleIcon,
+                { color: viewMode === 'grid' ? '#FFFFFF' : colors.textSecondary },
+              ]}>
+              ⊞
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Search & Filters */}
+      <View style={styles.controlsWrap}>
+        <View
+          style={[
+            styles.searchWrap,
+            { backgroundColor: colors.card, borderColor: colors.border },
+          ]}>
+          <Text style={[styles.searchIcon, { color: colors.textMuted }]}>⌕</Text>
+          <TextInput
+            style={[styles.searchInput, { color: colors.textPrimary }]}
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search saved titles or notes…"
+            placeholderTextColor={colors.textMuted}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          {query.length > 0 && (
+            <TouchableOpacity onPress={() => setQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+              <Text style={[styles.clearText, { color: colors.textMuted }]}>✕</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+          {filters.map((f) => {
+            const active = filter === f.id;
+            return (
+              <TouchableOpacity
+                key={f.id}
+                activeOpacity={0.8}
+                onPress={() => setFilter(f.id)}
+                style={[
+                  styles.filterChip,
+                  {
+                    backgroundColor: active ? accentSoft : colors.card,
+                    borderColor: active ? accent : colors.border,
+                  },
+                ]}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    { color: active ? accent : colors.textSecondary },
+                  ]}>
+                  {f.label}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Content */}
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: Math.max(insets.bottom, 24) },
+        ]}
+        showsVerticalScrollIndicator={false}>
+        {filteredItems.length === 0 ? (
+          <View
+            style={[
+              styles.emptyCard,
+              { backgroundColor: colors.card, borderColor: colors.border },
+            ]}>
+            <Text style={styles.emptyEmoji}>✦</Text>
+            <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+              {items.length === 0 ? 'No saved summaries yet' : 'No matching summaries'}
+            </Text>
+            <Text style={[styles.emptySub, { color: colors.textSecondary }]}>
+              {items.length === 0
+                ? 'Every Digest or Article summary you generate will be saved here automatically.'
+                : 'Try clearing your search or switching to another filter.'}
+            </Text>
+          </View>
+        ) : viewMode === 'grid' ? (
+          <View style={styles.gridWrap}>
+            {filteredItems.map((item) => {
+              const sc = getStyleColors(item.style);
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  activeOpacity={0.85}
+                  onPress={() => setSelectedItem(item)}
+                  style={[
+                    styles.gridCard,
+                    { backgroundColor: colors.card, borderColor: colors.border },
+                  ]}>
+                  <View style={styles.gridTop}>
+                    <View style={[styles.styleBadge, { backgroundColor: sc.bg }]}>
+                      <Text style={[styles.styleBadgeText, { color: sc.color }]}>{sc.label}</Text>
+                    </View>
+                    <TouchableOpacity
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      onPress={() => handleTogglePin(item.id)}>
+                      <Text
+                        style={[
+                          styles.pinGlyph,
+                          { color: item.pinned ? '#F59E0B' : colors.textMuted },
+                        ]}>
+                        {item.pinned ? '★' : '☆'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <Text style={[styles.gridTitle, { color: colors.textPrimary }]} numberOfLines={2}>
+                    {item.title}
+                  </Text>
+                  <Text style={[styles.gridPreview, { color: colors.textSecondary }]} numberOfLines={3}>
+                    {item.overview}
+                  </Text>
+
+                  <View style={[styles.gridFooter, { borderTopColor: colors.border }]}>
+                    <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
+                      {item.sourceType === 'url' ? '↗ URL' : 'T Text'}
+                    </Text>
+                    <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
+                      {formatSavedDate(item.createdAt)}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : (
+          <View style={styles.listWrap}>
+            {filteredItems.map((item) => {
+              const sc = getStyleColors(item.style);
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  activeOpacity={0.85}
+                  onPress={() => setSelectedItem(item)}
+                  style={[
+                    styles.listCard,
+                    { backgroundColor: colors.card, borderColor: colors.border },
+                  ]}>
+                  <View style={[styles.listIcon, { backgroundColor: sc.bg }]}>
+                    <Text style={[styles.listIconText, { color: sc.color }]}>
+                      {item.sourceType === 'url' ? '↗' : 'T'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.listBody}>
+                    <View style={styles.listTitleRow}>
+                      <Text
+                        style={[styles.listTitle, { color: colors.textPrimary }]}
+                        numberOfLines={1}>
+                        {item.title}
+                      </Text>
+                      <TouchableOpacity
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                        onPress={() => handleTogglePin(item.id)}>
+                        <Text
+                          style={[
+                            styles.pinGlyph,
+                            { color: item.pinned ? '#F59E0B' : colors.textMuted },
+                          ]}>
+                          {item.pinned ? '★' : '☆'}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    <Text
+                      style={[styles.listPreview, { color: colors.textSecondary }]}
+                      numberOfLines={2}>
+                      {item.overview}
+                    </Text>
+                    <View style={styles.listMetaRow}>
+                      <Text style={[styles.metaBold, { color: sc.color }]}>{sc.label}</Text>
+                      <Text style={[styles.metaSmall, { color: colors.textMuted }]}>·</Text>
+                      <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
+                        {item.wordCount.toLocaleString()} words
+                      </Text>
+                      <Text style={[styles.metaSmall, { color: colors.textMuted }]}>·</Text>
+                      <Text style={[styles.metaSmall, { color: colors.textMuted }]}>
+                        {formatSavedDate(item.createdAt)}
+                      </Text>
+                    </View>
+                  </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </ScrollView>
+
+      {/* Detail Reader for selected saved summary */}
+      <TextSummaryModal
+        visible={Boolean(selectedItem)}
+        result={selectedItem}
+        activeStyle={selectedItem?.style || 'tldr'}
+        loadingStyle={false}
+        allowRestyle={false}
+        savedBadge
+        isPinned={Boolean(selectedItem?.pinned)}
+        onTogglePin={selectedItem ? () => handleTogglePin(selectedItem.id) : undefined}
+        onDelete={selectedItem ? () => handleDelete(selectedItem.id) : undefined}
+        onChangeStyle={() => {}}
+        onClose={() => setSelectedItem(null)}
+      />
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    gap: 8,
+  },
+  backBtn: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  backBtnText: {
+    fontFamily: FontFamily.bold,
+    fontSize: 12,
+  },
+  headerTitle: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 15,
+  },
+  viewToggle: {
+    flexDirection: 'row',
+    borderRadius: 10,
+    borderWidth: 1,
+    padding: 2,
+    gap: 2,
+  },
+  viewToggleBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  viewToggleIcon: {
+    fontFamily: FontFamily.bold,
+    fontSize: 13,
+    lineHeight: 16,
+  },
+  controlsWrap: {
+    paddingHorizontal: 16,
+    paddingTop: 12,
+    paddingBottom: 6,
+    gap: 10,
+  },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 13,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    height: 40,
+    gap: 8,
+  },
+  searchIcon: {
+    fontSize: 16,
+    lineHeight: 18,
+  },
+  searchInput: {
+    flex: 1,
+    fontFamily: FontFamily.regular,
+    fontSize: 13,
+    padding: 0,
+  },
+  clearText: {
+    fontFamily: FontFamily.bold,
+    fontSize: 12,
+  },
+  filterRow: {
+    flexDirection: 'row',
+    gap: 7,
+    paddingRight: 16,
+  },
+  filterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  filterChipText: {
+    fontFamily: FontFamily.bold,
+    fontSize: 12,
+  },
+  scrollContent: {
+    padding: 16,
+    paddingTop: 10,
+  },
+  emptyCard: {
+    borderRadius: 20,
+    borderWidth: 1,
+    padding: 28,
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 16,
+  },
+  emptyEmoji: {
+    fontSize: 24,
+    color: '#0284C7',
+  },
+  emptyTitle: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 15,
+  },
+  emptySub: {
+    fontFamily: FontFamily.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    textAlign: 'center',
+  },
+  gridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  gridCard: {
+    width: '48.5%',
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 12,
+    justifyContent: 'space-between',
+    minHeight: 162,
+    gap: 8,
+  },
+  gridTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  styleBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  styleBadgeText: {
+    fontFamily: FontFamily.bold,
+    fontSize: 10.5,
+  },
+  pinGlyph: {
+    fontSize: 15,
+    lineHeight: 16,
+  },
+  gridTitle: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 13,
+    lineHeight: 18,
+  },
+  gridPreview: {
+    fontFamily: FontFamily.regular,
+    fontSize: 11.5,
+    lineHeight: 16,
+    flex: 1,
+  },
+  gridFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingTop: 7,
+  },
+  listWrap: {
+    gap: 10,
+  },
+  listCard: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    borderRadius: 18,
+    borderWidth: 1,
+    padding: 12,
+    gap: 10,
+  },
+  listIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listIconText: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 15,
+  },
+  listBody: {
+    flex: 1,
+    gap: 4,
+  },
+  listTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  listTitle: {
+    flex: 1,
+    fontFamily: FontFamily.extraBold,
+    fontSize: 13.5,
+  },
+  listPreview: {
+    fontFamily: FontFamily.regular,
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  listMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+  },
+  metaBold: {
+    fontFamily: FontFamily.bold,
+    fontSize: 11,
+  },
+  metaSmall: {
+    fontFamily: FontFamily.medium,
+    fontSize: 11,
+  },
+});

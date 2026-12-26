@@ -723,3 +723,36 @@ export const contentApi = {
     return res.data;
   },
 };
+
+export type TextSummaryStyle = 'tldr' | 'bullets' | 'actions' | 'eli5';
+
+export interface TextSummaryResult {
+  title: string;
+  overview: string;
+  bullets: string[];
+  actionItems: string[];
+  style: TextSummaryStyle;
+  sourceType: 'text' | 'url';
+  sourceUrl: string | null;
+  wordCount: number;
+  charCount?: number;
+  truncated: boolean;
+  chunked?: boolean;
+  estimatedReadTime: string;
+  provider: string;
+}
+
+// Universal AI Text & Article Summarization API
+export const aiApi = {
+  summarizeText: async (payload: {
+    text?: string;
+    url?: string;
+    style?: TextSummaryStyle;
+  }): Promise<TextSummaryResult> => {
+    const res = await request<{ success: boolean; data: TextSummaryResult }>('/ai/summarize-text', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+};

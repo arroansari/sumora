@@ -15,6 +15,8 @@ import { SpaceType, VideoSummary } from './models.types';
 
 export type RootStackParamList = {
   Auth: undefined;
+  EntryHub: undefined;
+  SavedSummaries: undefined;
   MainTabs: undefined;
   SummaryDetail: {
     videoId: string;

@@ -299,7 +299,7 @@ export const HomeScreen: React.FC<any> = ({ navigation }) => {
         title={headerMeta.title}
         subtitle={headerMeta.subtitle}
         activeSpace={activeSpace}
-        onSpacePillPress={() => setShowSpaceSwitcherModal(true)}
+        onSpacePillPress={() => navigation.navigate('EntryHub')}
         onSummarizePress={() => setShowImportModal(true)}
       />
 
