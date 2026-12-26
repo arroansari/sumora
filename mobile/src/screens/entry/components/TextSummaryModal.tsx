@@ -49,6 +49,12 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
   const accent = colors.primary;
   const accentSoft = isDark ? 'rgba(139, 108, 255, 0.20)' : '#EDE9FF';
 
+  const [showRawOcr, setShowRawOcr] = React.useState(false);
+
+  React.useEffect(() => {
+    setShowRawOcr(false);
+  }, [result?.title, visible]);
+
   const handleShare = useCallback(async () => {
     if (!result) return;
     const parts = [
@@ -157,7 +163,15 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
               <View style={styles.titleBlock}>
                 <Text style={[styles.title, { color: colors.textPrimary }]}>{result.title}</Text>
                 <Text style={[styles.meta, { color: colors.textMuted }]}>
-                  {result.sourceType === 'url' ? 'Article URL' : 'Pasted Text'} · {result.wordCount} words
+                  {result.sourceType === 'url'
+                    ? 'Article URL'
+                    : result.sourceType === 'ocr'
+                    ? `Photo OCR${result.pageCount ? ` (${result.pageCount}p)` : ''}`
+                    : result.sourceType === 'doc'
+                    ? `${result.fileName || 'Document'}${result.docFocus ? ` · ${result.docFocus}` : ''}`
+                    : 'Pasted Text'}{' '}
+                  · {result.wordCount} words
+                  {result.confidence ? ` · ${result.confidence} conf.` : ''}
                   {result.truncated ? ' (trimmed)' : ''}
                 </Text>
               </View>
@@ -190,6 +204,25 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
                       <Text style={[styles.listText, { color: colors.textSecondary }]}>{item}</Text>
                     </View>
                   ))}
+                </View>
+              )}
+
+              {result.extractedText && result.extractedText.length > 0 && (
+                <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.border }]}>
+                  <TouchableOpacity
+                    activeOpacity={0.8}
+                    onPress={() => setShowRawOcr((prev) => !prev)}
+                    style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <Text style={[styles.sectionLabel, { color: accent }]}>Extracted OCR Text</Text>
+                    <Text style={[styles.meta, { color: accent }]}>
+                      {showRawOcr ? 'Hide ▲' : 'View ▼'}
+                    </Text>
+                  </TouchableOpacity>
+                  {showRawOcr && (
+                    <Text selectable style={[styles.bodyText, { color: colors.textSecondary }]}>
+                      {result.extractedText}
+                    </Text>
+                  )}
                 </View>
               )}
 

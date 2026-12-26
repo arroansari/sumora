@@ -7,6 +7,8 @@ import { TabNavigator } from './TabNavigator';
 import { AuthNavigator } from './AuthNavigator';
 import { EntryHubScreen } from '../screens/entry/EntryHubScreen';
 import { SavedSummariesScreen } from '../screens/entry/SavedSummariesScreen';
+import { OcrScannerScreen } from '../screens/entry/OcrScannerScreen';
+import { DocumentScannerScreen } from '../screens/entry/DocumentScannerScreen';
 import { SummaryDetailScreen } from '../screens/summaries/SummaryDetailScreen';
 import { ChannelDetailScreen } from '../screens/channel/ChannelDetailScreen';
 import { useAppTheme } from '../context/ThemeContext';
@@ -152,6 +154,16 @@ export const RootNavigator: React.FC = () => {
             <Stack.Screen
               name="SavedSummaries"
               component={SavedSummariesScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="OcrScanner"
+              component={OcrScannerScreen}
+              options={{ headerShown: false }}
+            />
+            <Stack.Screen
+              name="DocumentScanner"
+              component={DocumentScannerScreen}
               options={{ headerShown: false }}
             />
             <Stack.Screen

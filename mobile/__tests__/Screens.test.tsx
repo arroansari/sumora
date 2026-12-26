@@ -9,6 +9,8 @@ import { RegisterScreen } from '../src/screens/auth/RegisterScreen';
 import { HomeScreen } from '../src/screens/home/HomeScreen';
 import { SummaryDetailScreen } from '../src/screens/summaries/SummaryDetailScreen';
 import { EntryHubScreen } from '../src/screens/entry/EntryHubScreen';
+import { OcrScannerScreen } from '../src/screens/entry/OcrScannerScreen';
+import { DocumentScannerScreen } from '../src/screens/entry/DocumentScannerScreen';
 
 // Mock API service to prevent unresolved async network calls in tests
 jest.mock('../src/services/api', () => {
@@ -67,6 +69,41 @@ jest.mock('../src/services/api', () => {
           wordCount: 12,
           truncated: false,
           estimatedReadTime: '10 sec read',
+          provider: 'mock',
+        })
+      ),
+      ocrSummarize: jest.fn(() =>
+        Promise.resolve({
+          title: 'Scanned Whiteboard',
+          overview: 'Extracted summary.',
+          bullets: ['Point 1'],
+          actionItems: [],
+          extractedText: 'Sample OCR text',
+          confidence: 'high',
+          pageCount: 1,
+          style: 'tldr',
+          sourceType: 'ocr',
+          sourceUrl: null,
+          wordCount: 12,
+          truncated: false,
+          estimatedReadTime: '10 sec read',
+          provider: 'mock',
+        })
+      ),
+      docSummarize: jest.fn(() =>
+        Promise.resolve({
+          title: 'Q4 Strategy',
+          overview: 'Doc overview.',
+          bullets: ['Point 1'],
+          actionItems: [],
+          fileName: 'Q4_Product_Strategy.md',
+          docFocus: 'all',
+          style: 'tldr',
+          sourceType: 'doc',
+          sourceUrl: null,
+          wordCount: 150,
+          truncated: false,
+          estimatedReadTime: '15 sec read',
           provider: 'mock',
         })
       ),
@@ -217,6 +254,54 @@ describe('React Native Screens', () => {
       savedBtn.props.onPress();
     });
     expect(mockNav.navigate).toHaveBeenCalledWith('SavedSummaries');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('OcrScannerScreen adds sample pages and enables Extract & Summarize', async () => {
+    const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
+    let tree: any;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(wrap(<OcrScannerScreen navigation={mockNav} route={{} as any} />));
+    });
+
+    const addSampleBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'ocr-add-sample-btn' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(addSampleBtn).toBeDefined();
+
+    await ReactTestRenderer.act(async () => {
+      addSampleBtn.props.onPress();
+    });
+
+    const texts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(texts.some((t: any) => typeof t === 'string' && t.includes('Extract & Summarize (1)'))).toBe(true);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('DocumentScannerScreen loads sample document and enables Summarize CTA', async () => {
+    const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
+    let tree: any;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(wrap(<DocumentScannerScreen navigation={mockNav} route={{} as any} />));
+    });
+
+    const sampleBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'doc-add-sample-btn' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(sampleBtn).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      sampleBtn.props.onPress();
+    });
+
+    const texts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(texts).toContain('Q4_Product_Strategy.md');
+    expect(texts).toContain('Summarize Document →');
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();

@@ -481,26 +481,34 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
                 {/* Open Content Surface */}
                 {studioTab === 'more' ? (
                   <View style={styles.studioMoreWrap}>
-                    <Text style={styles.studioMoreLabel}>Coming Next</Text>
+                    <Text style={styles.studioMoreLabel}>Smart Tools</Text>
                     <TouchableOpacity
+                      testID="open-doc-scanner-btn"
                       activeOpacity={0.8}
-                      onPress={() => handleSelectInputKind('pdf')}
-                      style={styles.studioComingCard}>
+                      onPress={() => navigation.navigate('DocumentScanner')}
+                      style={[
+                        styles.studioComingCard,
+                        { borderColor: `${colors.primary}45` },
+                      ]}>
                       <View>
                         <Text style={styles.studioComingTitle}>PDF &amp; Documents</Text>
                         <Text style={styles.studioComingSub}>Research papers, decks &amp; contracts</Text>
                       </View>
-                      <Text style={styles.studioSoonTag}>Soon</Text>
+                      <Text style={[styles.studioSoonTag, { color: colors.primary }]}>Open →</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
+                      testID="open-ocr-scanner-btn"
                       activeOpacity={0.8}
-                      onPress={() => handleSelectInputKind('ocr')}
-                      style={styles.studioComingCard}>
+                      onPress={() => navigation.navigate('OcrScanner')}
+                      style={[
+                        styles.studioComingCard,
+                        { borderColor: `${colors.primary}45` },
+                      ]}>
                       <View>
                         <Text style={styles.studioComingTitle}>Photo &amp; Screenshot OCR</Text>
                         <Text style={styles.studioComingSub}>Snap book pages or whiteboards</Text>
                       </View>
-                      <Text style={styles.studioSoonTag}>Soon</Text>
+                      <Text style={[styles.studioSoonTag, { color: colors.primary }]}>Open →</Text>
                     </TouchableOpacity>
                   </View>
                 ) : studioTab === 'url' ? (

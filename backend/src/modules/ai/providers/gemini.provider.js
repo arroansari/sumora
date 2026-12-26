@@ -53,7 +53,7 @@ class GeminiProvider extends BaseAIProvider {
     return ordered.length > 0 ? ordered : [...this.apiKeys];
   }
 
-  async generateStructuredJson({ prompt, systemInstruction, videoUrl, onDelta = null }) {
+  async generateStructuredJson({ prompt, systemInstruction, videoUrl, images = null, onDelta = null }) {
     if (this.apiKeys.length === 0) {
       throw new AIProviderError('GEMINI_API_KEY is not configured', this.name);
     }
@@ -66,7 +66,8 @@ class GeminiProvider extends BaseAIProvider {
       'gemini-3.8-flash',
     ].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
-    const timeoutMs = videoUrl
+    const hasImages = Array.isArray(images) && images.length > 0;
+    const timeoutMs = videoUrl || hasImages
       ? config.ai?.videoTimeoutMs || 40000
       : config.ai?.requestTimeoutMs || 10000;
 
@@ -95,6 +96,13 @@ class GeminiProvider extends BaseAIProvider {
 
             const contents = videoUrl
               ? [{ fileData: { fileUri: videoUrl, mimeType: 'video/*' } }, prompt]
+              : hasImages
+              ? [
+                  ...images.map((img) => ({
+                    inlineData: { data: img.base64, mimeType: img.mimeType },
+                  })),
+                  prompt,
+                ]
               : prompt;
 
             let responseText = '';

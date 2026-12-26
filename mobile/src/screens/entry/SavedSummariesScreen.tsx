@@ -21,7 +21,7 @@ import {
 } from './savedSummariesStorage';
 import { estimateMinutesSaved } from './spaceCatalog';
 
-type LibraryFilter = 'all' | 'pinned' | 'text' | 'url';
+type LibraryFilter = 'all' | 'pinned' | 'text' | 'url' | 'ocr' | 'doc';
 type Props = NativeStackScreenProps<RootStackParamList, 'SavedSummaries'>;
 
 const STYLE_BADGE_MAP: Record<
@@ -133,7 +133,13 @@ const SummaryListCard = React.memo<CardProps>(({ item, colors, isDark, onSelect,
       ]}>
       <View style={[styles.listIcon, { backgroundColor: sc.bg }]}>
         <Text style={[styles.listIconText, { color: sc.color }]}>
-          {item.sourceType === 'url' ? '↗' : 'T'}
+          {item.sourceType === 'url'
+            ? '↗'
+            : item.sourceType === 'ocr'
+            ? '◎'
+            : item.sourceType === 'doc'
+            ? '▤'
+            : 'T'}
         </Text>
       </View>
 
@@ -245,6 +251,8 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
       if (filter === 'pinned' && !item.pinned) continue;
       if (filter === 'text' && item.sourceType !== 'text') continue;
       if (filter === 'url' && item.sourceType !== 'url') continue;
+      if (filter === 'ocr' && item.sourceType !== 'ocr') continue;
+      if (filter === 'doc' && item.sourceType !== 'doc') continue;
       if (q && !searchText.includes(q)) continue;
       out.push(item);
     }
@@ -257,6 +265,8 @@ export const SavedSummariesScreen: React.FC<Props> = ({ navigation }) => {
       { id: 'pinned', label: '★ Pinned' },
       { id: 'text', label: 'Text' },
       { id: 'url', label: 'Article' },
+      { id: 'ocr', label: 'OCR' },
+      { id: 'doc', label: 'Docs' },
     ],
     [items.length]
   );

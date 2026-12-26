@@ -1,6 +1,8 @@
 const aiService = require('./ai.service');
 const summarizationService = require('./summarization.service');
 const textSummarizerService = require('./text-summarizer.service');
+const ocrSummarizerService = require('./ocr-summarizer.service');
+const docSummarizerService = require('./doc-summarizer.service');
 const aiController = require('./ai.controller');
 const aiRoutes = require('./ai.routes');
 const { BaseAIProvider, AIProviderError } = require('./ai.provider');
@@ -14,6 +16,8 @@ module.exports = {
   aiService,
   summarizationService,
   textSummarizerService,
+  ocrSummarizerService,
+  docSummarizerService,
   aiController,
   aiRoutes,
   BaseAIProvider,

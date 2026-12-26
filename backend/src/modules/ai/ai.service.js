@@ -41,11 +41,11 @@ class AIService {
    * @param {string} [params.videoUrl]
    * @param {import('./ai.provider').BaseAIProvider} [params.preferredProvider]
    */
-  async generateStructuredJson({ prompt, systemInstruction, videoUrl = null, preferredProvider = null, onDelta = null }) {
+  async generateStructuredJson({ prompt, systemInstruction, videoUrl = null, images = null, preferredProvider = null, onDelta = null }) {
     const primary = preferredProvider || this.getActiveProvider();
 
     try {
-      return await primary.generateStructuredJson({ prompt, systemInstruction, videoUrl, onDelta });
+      return await primary.generateStructuredJson({ prompt, systemInstruction, videoUrl, images, onDelta });
     } catch (primaryErr) {
       const msg = primaryErr?.message || '';
       const isFailoverWorthy =
@@ -61,9 +61,9 @@ class AIService {
         const fallbackName = primary.name === 'gemini' ? 'openai' : 'gemini';
         const fallback = this.providers.get(fallbackName);
 
-        if (fallback && fallback.client && !videoUrl) {
+        if (fallback && fallback.client && !videoUrl && !(Array.isArray(images) && images.length > 0)) {
           console.log(`[AIService] 🔀 Switched cleanly to fallback provider "${fallback.name}"`);
-          return await fallback.generateStructuredJson({ prompt, systemInstruction, videoUrl, onDelta });
+          return await fallback.generateStructuredJson({ prompt, systemInstruction, videoUrl, images, onDelta });
         }
       }
 
