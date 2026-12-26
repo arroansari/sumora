@@ -8,6 +8,7 @@ const { sourcesRoutes } = require('../modules/sources');
 const { transcriptRoutes } = require('../modules/transcripts');
 const { videosRoutes, videosController } = require('../modules/videos');
 const { preferencesRoutes, devicesRoutes } = require('../modules/notifications');
+const { aiRoutes } = require('../modules/ai');
 const { apiLimiter } = require('../middlewares/rateLimiter');
 const { authenticate } = require('../middlewares/auth.middleware');
 
@@ -50,6 +51,7 @@ router.use('/videos', apiLimiter, videosRoutes);
 router.use('/reddit', apiLimiter, redditRoutes);
 router.use('/preferences', apiLimiter, preferencesRoutes);
 router.use('/devices', apiLimiter, devicesRoutes);
+router.use('/ai', apiLimiter, aiRoutes);
 
 // External Webhooks (/api/webhooks/youtube)
 router.use('/webhooks', webSubRoutes);

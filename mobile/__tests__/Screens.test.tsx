@@ -8,6 +8,9 @@ import { LoginScreen } from '../src/screens/auth/LoginScreen';
 import { RegisterScreen } from '../src/screens/auth/RegisterScreen';
 import { HomeScreen } from '../src/screens/home/HomeScreen';
 import { SummaryDetailScreen } from '../src/screens/summaries/SummaryDetailScreen';
+import { EntryHubScreen } from '../src/screens/entry/EntryHubScreen';
+import { OcrScannerScreen } from '../src/screens/entry/OcrScannerScreen';
+import { DocumentScannerScreen } from '../src/screens/entry/DocumentScannerScreen';
 
 // Mock API service to prevent unresolved async network calls in tests
 jest.mock('../src/services/api', () => {
@@ -52,6 +55,58 @@ jest.mock('../src/services/api', () => {
     },
     contentApi: {
       getFeed: jest.fn(() => Promise.resolve({ posts: [], totalPages: 1 })),
+    },
+    aiApi: {
+      summarizeText: jest.fn(() =>
+        Promise.resolve({
+          title: 'Mock Summary',
+          overview: 'Concise overview.',
+          bullets: ['Point 1'],
+          actionItems: [],
+          style: 'tldr',
+          sourceType: 'text',
+          sourceUrl: null,
+          wordCount: 12,
+          truncated: false,
+          estimatedReadTime: '10 sec read',
+          provider: 'mock',
+        })
+      ),
+      ocrSummarize: jest.fn(() =>
+        Promise.resolve({
+          title: 'Scanned Whiteboard',
+          overview: 'Extracted summary.',
+          bullets: ['Point 1'],
+          actionItems: [],
+          extractedText: 'Sample OCR text',
+          confidence: 'high',
+          pageCount: 1,
+          style: 'tldr',
+          sourceType: 'ocr',
+          sourceUrl: null,
+          wordCount: 12,
+          truncated: false,
+          estimatedReadTime: '10 sec read',
+          provider: 'mock',
+        })
+      ),
+      docSummarize: jest.fn(() =>
+        Promise.resolve({
+          title: 'Q4 Strategy',
+          overview: 'Doc overview.',
+          bullets: ['Point 1'],
+          actionItems: [],
+          fileName: 'Q4_Product_Strategy.md',
+          docFocus: 'all',
+          style: 'tldr',
+          sourceType: 'doc',
+          sourceUrl: null,
+          wordCount: 150,
+          truncated: false,
+          estimatedReadTime: '15 sec read',
+          provider: 'mock',
+        })
+      ),
     },
     authApi: {
       login: jest.fn(() => Promise.resolve({ user: { id: '1', email: 'test@example.com' }, token: 'mock', accessToken: 'mock', refreshToken: 'mock-r' })),
@@ -109,6 +164,145 @@ describe('React Native Screens', () => {
       tree = ReactTestRenderer.create(wrap(<HomeScreen navigation={mockNav} />));
     });
     expect(tree).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('EntryHubScreen renders spaces and navigates to MainTabs on open', async () => {
+    const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
+    let tree: any;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(wrap(<EntryHubScreen navigation={mockNav} route={{} as any} />));
+    });
+    expect(tree).toBeDefined();
+
+    // Verify all 4 category rail labels appear
+    const textNodes = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(textNodes).toContain('YouTube');
+    expect(textNodes).toContain('Reddit');
+    expect(textNodes).toContain('Cinema');
+    expect(textNodes).toContain('Books');
+
+    // Switch to Reddit category
+    const redditBtn = tree.root.findAll(
+      (n: any) => n.props?.accessibilityLabel === 'Reddit Discussions'
+    )[0];
+    expect(redditBtn).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      redditBtn.props.onPress();
+    });
+    const updatedTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(updatedTexts).toContain('Reddit Discussions');
+
+    // Tap CTA to enter MainTabs
+    const ctaBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'entry-hub-cta' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(ctaBtn).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      ctaBtn.props.onPress();
+    });
+    expect(mockNav.navigate).toHaveBeenCalledWith('MainTabs');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('EntryHubScreen switches to Digest rail option with studio controls', async () => {
+    const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
+    let tree: any;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(wrap(<EntryHubScreen navigation={mockNav} route={{} as any} />));
+    });
+
+    const toolsBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'rail-tools-btn' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(toolsBtn).toBeDefined();
+
+    await ReactTestRenderer.act(async () => {
+      toolsBtn.props.onPress();
+    });
+
+    const drawerTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(drawerTexts).toContain('Text');
+    expect(drawerTexts).toContain('Article');
+    expect(drawerTexts).toContain('More');
+    expect(drawerTexts).toContain('Summarize →');
+    expect(drawerTexts).toContain('0 / 100 words');
+    expect(drawerTexts).toContain('✦ Try Meeting Notes');
+
+    // Tap 1-tap starter chip and confirm text unlocks ready payoff state
+    const starterBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'starter-sample-meeting' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(starterBtn).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      starterBtn.props.onPress();
+    });
+    const afterSampleTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(afterSampleTexts.some((t: any) => typeof t === 'string' && t.includes('→ 20s'))).toBe(true);
+
+    // Navigates to SavedSummaries stack screen (instead of opening a modal)
+    const savedBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'open-saved-library-btn' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(savedBtn).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      savedBtn.props.onPress();
+    });
+    expect(mockNav.navigate).toHaveBeenCalledWith('SavedSummaries');
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('OcrScannerScreen adds sample pages and enables Extract & Summarize', async () => {
+    const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
+    let tree: any;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(wrap(<OcrScannerScreen navigation={mockNav} route={{} as any} />));
+    });
+
+    const addSampleBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'ocr-add-sample-btn' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(addSampleBtn).toBeDefined();
+
+    await ReactTestRenderer.act(async () => {
+      addSampleBtn.props.onPress();
+    });
+
+    const texts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(texts.some((t: any) => typeof t === 'string' && t.includes('Extract & Summarize (1)'))).toBe(true);
+
+    await ReactTestRenderer.act(async () => {
+      tree.unmount();
+    });
+  });
+
+  test('DocumentScannerScreen loads sample document and enables Summarize CTA', async () => {
+    const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
+    let tree: any;
+    await ReactTestRenderer.act(async () => {
+      tree = ReactTestRenderer.create(wrap(<DocumentScannerScreen navigation={mockNav} route={{} as any} />));
+    });
+
+    const sampleBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'doc-add-sample-btn' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(sampleBtn).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      sampleBtn.props.onPress();
+    });
+
+    const texts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(texts).toContain('Q4_Product_Strategy.md');
+    expect(texts).toContain('Summarize Document →');
+
     await ReactTestRenderer.act(async () => {
       tree.unmount();
     });

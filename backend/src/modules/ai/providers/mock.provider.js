@@ -15,6 +15,67 @@ class MockAIProvider extends BaseAIProvider {
   }
 
   async generateStructuredJson({ prompt }) {
+    // PDF & Documents multimodal prompt
+    if (prompt.includes('DOC_MODE:')) {
+      return {
+        title: 'Q4 Product Strategy & Roadmap Summary',
+        pageEstimate: 8,
+        overview:
+          'The strategy document prioritizes mobile retention, unified document intelligence (OCR + PDF), and lower AI latency via Redis caching while maintaining strict quality benchmarks.',
+        bullets: [
+          'Q1 mobile retention goal increases from 28% to 42%.',
+          'Unified Digest hub brings Text, Articles, OCR, and PDF/Docs into one saved vault.',
+          'Redis result caching cuts repeated token spend and response latency by ~40%.',
+        ],
+        actionItems: prompt.includes('STYLE_PRESET: actions')
+          ? [
+              'Ship PDF & Documents hub behind feature check.',
+              'Monitor cache hit ratio for repeat summaries.',
+              'Run final QA across iOS and Android before launch.',
+            ]
+          : [],
+      };
+    }
+
+    // Photo / Screenshot OCR multimodal prompt
+    if (prompt.includes('OCR_MODE:')) {
+      return {
+        title: 'Whiteboard Sprint Plan — Q1 Priorities',
+        extractedText:
+          'Q1 Product Launch Priorities:\n1. Push Notifications QA — Verify iOS and Android delivery on staging before January 20.\n2. App Store Refresh — Deliver final screenshots and revised onboarding copy by January 10.\n3. Performance Wins — Redis feed caching lowered p95 API latency by 38 percent across timeline reads.\n4. Autoscaling Audit — DevOps confirms staging thresholds handle 5x peak launch traffic safely.',
+        confidence: 'high',
+        overview:
+          'The scanned note outlines three Q1 launch priorities: push notification QA before Jan 20, updated App Store assets by Jan 10, and staging autoscaling checks after a 38% Redis latency improvement.',
+        bullets: [
+          'Push QA sign-off for iOS and Android due before Jan 20.',
+          'App Store screenshots and onboarding copy due Jan 10.',
+          'Redis feed caching reduced p95 API latency by 38%.',
+        ],
+        actionItems: prompt.includes('STYLE_PRESET: actions')
+          ? [
+              'Complete iOS & Android push notification QA before Jan 20.',
+              'Deliver final App Store screenshots by Jan 10.',
+              'Verify staging autoscaling thresholds for 5x traffic.',
+            ]
+          : [],
+      };
+    }
+
+    // Universal text / article summarizer prompt
+    if (prompt.includes('STYLE_PRESET:')) {
+      return {
+        title: 'Mock Text Summary',
+        overview: 'This is a concise summary generated from the pasted text.',
+        bullets: [
+          'First key point grounded directly in the source text.',
+          'Second key point capturing the main takeaway.',
+        ],
+        actionItems: prompt.includes('STYLE_PRESET: actions')
+          ? ['Review the extracted action items and assign owners.']
+          : [],
+      };
+    }
+
     // If Reddit debate prompt, return 4-part consensus format
     if (prompt.includes('Reddit') || prompt.includes('consensus') || prompt.includes('takeaways')) {
       return {

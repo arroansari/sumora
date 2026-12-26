@@ -723,3 +723,78 @@ export const contentApi = {
     return res.data;
   },
 };
+
+export type TextSummaryStyle = 'tldr' | 'bullets' | 'actions' | 'eli5';
+
+export type DocFocusMode = 'all' | 'executive' | 'risks' | 'data';
+
+export interface TextSummaryResult {
+  title: string;
+  overview: string;
+  bullets: string[];
+  actionItems: string[];
+  style: TextSummaryStyle;
+  sourceType: 'text' | 'url' | 'ocr' | 'doc';
+  sourceUrl: string | null;
+  fileName?: string;
+  docFocus?: DocFocusMode;
+  mimeType?: string;
+  extractedText?: string;
+  confidence?: 'high' | 'medium' | 'low';
+  pageCount?: number;
+  wordCount: number;
+  charCount?: number;
+  truncated: boolean;
+  chunked?: boolean;
+  estimatedReadTime: string;
+  provider: string;
+  cached?: boolean;
+}
+
+export interface OcrImagePayload {
+  base64: string;
+  mimeType: string;
+}
+
+// Universal AI Text, Article & OCR Summarization API
+export const aiApi = {
+  summarizeText: async (payload: {
+    text?: string;
+    url?: string;
+    style?: TextSummaryStyle;
+  }): Promise<TextSummaryResult> => {
+    const res = await request<{ success: boolean; data: TextSummaryResult }>('/ai/summarize-text', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    return res.data;
+  },
+
+  ocrSummarize: async (payload: {
+    images: OcrImagePayload[];
+    style?: TextSummaryStyle;
+    language?: string;
+  }): Promise<TextSummaryResult> => {
+    const res = await request<{ success: boolean; data: TextSummaryResult }>('/ai/ocr-summarize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 45000,
+    });
+    return res.data;
+  },
+
+  docSummarize: async (payload: {
+    base64: string;
+    mimeType: string;
+    fileName: string;
+    style?: TextSummaryStyle;
+    focus?: DocFocusMode;
+  }): Promise<TextSummaryResult> => {
+    const res = await request<{ success: boolean; data: TextSummaryResult }>('/ai/doc-summarize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      timeoutMs: 50000,
+    });
+    return res.data;
+  },
+};

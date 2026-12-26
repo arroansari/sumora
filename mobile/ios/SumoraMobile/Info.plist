@@ -71,6 +71,10 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Sumora uses your camera to scan book pages, whiteboards, and documents for instant AI OCR summaries.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Sumora accesses your photo library so you can select screenshots and photos to extract text and summarize.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
