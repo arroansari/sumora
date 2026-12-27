@@ -169,7 +169,7 @@ describe('React Native Screens', () => {
     });
   });
 
-  test('EntryHubScreen renders spaces and navigates to MainTabs on open', async () => {
+  test('EntryHubScreen renders Unified Home with AI Summarizers, Explore Feeds, and Logout sheet', async () => {
     const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
     let tree: any;
     await ReactTestRenderer.act(async () => {
@@ -177,91 +177,66 @@ describe('React Native Screens', () => {
     });
     expect(tree).toBeDefined();
 
-    // Verify all 4 category rail labels appear
+    // Verify all 4 AI Summarizer cards + all 4 Explore Feeds appear
     const textNodes = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(textNodes).toContain('AI Summarizers');
+    expect(textNodes).toContain('Text & Notes');
+    expect(textNodes).toContain('Web Article');
+    expect(textNodes).toContain('PDF & Docs');
+    expect(textNodes).toContain('Photo OCR');
+    expect(textNodes).toContain('Explore Feeds');
     expect(textNodes).toContain('YouTube');
     expect(textNodes).toContain('Reddit');
     expect(textNodes).toContain('Cinema');
     expect(textNodes).toContain('Books');
 
-    // Switch to Reddit category
-    const redditBtn = tree.root.findAll(
-      (n: any) => n.props?.accessibilityLabel === 'Reddit Discussions'
+    // Tap Reddit feed tile -> navigates straight to MainTabs
+    const redditTile = tree.root.findAll(
+      (n: any) => n.props?.testID === 'feed-tile-reddit' && typeof n.props?.onPress === 'function'
     )[0];
-    expect(redditBtn).toBeDefined();
+    expect(redditTile).toBeDefined();
     await ReactTestRenderer.act(async () => {
-      redditBtn.props.onPress();
-    });
-    const updatedTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
-    expect(updatedTexts).toContain('Reddit Discussions');
-
-    // Tap CTA to enter MainTabs
-    const ctaBtn = tree.root.findAll(
-      (n: any) => n.props?.testID === 'entry-hub-cta' && typeof n.props?.onPress === 'function'
-    )[0];
-    expect(ctaBtn).toBeDefined();
-    await ReactTestRenderer.act(async () => {
-      ctaBtn.props.onPress();
+      redditTile.props.onPress();
     });
     expect(mockNav.navigate).toHaveBeenCalledWith('MainTabs');
 
-    await ReactTestRenderer.act(async () => {
-      tree.unmount();
-    });
-  });
-
-  test('EntryHubScreen switches to Digest rail option with 2x2 Visual Bento', async () => {
-    const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
-    let tree: any;
-    await ReactTestRenderer.act(async () => {
-      tree = ReactTestRenderer.create(wrap(<EntryHubScreen navigation={mockNav} route={{} as any} />));
-    });
-
-    const toolsBtn = tree.root.findAll(
-      (n: any) => n.props?.testID === 'rail-tools-btn' && typeof n.props?.onPress === 'function'
-    )[0];
-    expect(toolsBtn).toBeDefined();
-
-    await ReactTestRenderer.act(async () => {
-      toolsBtn.props.onPress();
-    });
-
-    const bentoTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
-    expect(bentoTexts).toContain('AI Reading Studio');
-    expect(bentoTexts).toContain('Text & Notes');
-    expect(bentoTexts).toContain('Web Article');
-    expect(bentoTexts).toContain('PDF & Docs');
-    expect(bentoTexts).toContain('Photo OCR');
-
-    // Tapping PDF & Docs navigates straight to DocumentScanner
+    // Tap PDF & Docs -> DocumentScanner, Photo OCR -> OcrScanner
     const pdfCard = tree.root.findAll(
       (n: any) => n.props?.testID === 'digest-card-pdf' && typeof n.props?.onPress === 'function'
     )[0];
-    expect(pdfCard).toBeDefined();
     await ReactTestRenderer.act(async () => {
       pdfCard.props.onPress();
     });
     expect(mockNav.navigate).toHaveBeenCalledWith('DocumentScanner');
 
-    // Tapping Photo OCR navigates straight to OcrScanner
     const ocrCard = tree.root.findAll(
       (n: any) => n.props?.testID === 'digest-card-ocr' && typeof n.props?.onPress === 'function'
     )[0];
-    expect(ocrCard).toBeDefined();
     await ReactTestRenderer.act(async () => {
       ocrCard.props.onPress();
     });
     expect(mockNav.navigate).toHaveBeenCalledWith('OcrScanner');
 
-    // Navigates to SavedSummaries stack screen
+    // Tap Saved pill -> SavedSummaries
     const savedBtn = tree.root.findAll(
       (n: any) => n.props?.testID === 'open-saved-library-btn' && typeof n.props?.onPress === 'function'
     )[0];
-    expect(savedBtn).toBeDefined();
     await ReactTestRenderer.act(async () => {
       savedBtn.props.onPress();
     });
     expect(mockNav.navigate).toHaveBeenCalledWith('SavedSummaries');
+
+    // Tap top-right avatar -> opens Account & Log Out sheet
+    const avatarBtn = tree.root.findAll(
+      (n: any) => n.props?.testID === 'entry-hub-avatar-btn' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(avatarBtn).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      avatarBtn.props.onPress();
+    });
+    const sheetTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(sheetTexts).toContain('Log Out');
+    expect(sheetTexts).toContain('Profile & Settings');
 
     await ReactTestRenderer.act(async () => {
       tree.unmount();
