@@ -5,13 +5,13 @@ import {
   TextInput,
   TouchableOpacity,
   Animated,
+  Keyboard,
   KeyboardAvoidingView,
+  TouchableWithoutFeedback,
   Platform,
   ActivityIndicator,
   Alert,
   StatusBar,
-  LayoutAnimation,
-  UIManager,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -26,7 +26,6 @@ import { SpaceType } from '../../types/models.types';
 import {
   ENTRY_SPACES,
   MULTI_INPUT_OPTIONS,
-  SUMMARY_STYLE_OPTIONS,
   DIGEST_STARTER_SAMPLES,
   MIN_SUMMARY_WORDS,
   MAX_SUMMARY_CHARS,
@@ -38,6 +37,8 @@ import {
 } from './spaceCatalog';
 import { TextSummaryModal } from './components/TextSummaryModal';
 import { TextEditorModal } from './components/TextEditorModal';
+import { ArticleUrlModal } from './components/ArticleUrlModal';
+import { DigestBentoHub } from './components/DigestBentoHub';
 import {
   SavedTextSummaryItem,
   loadSavedSummaries,
@@ -47,16 +48,12 @@ import {
 } from './savedSummariesStorage';
 import { createEntryHubStyles } from './EntryHubScreen.styles';
 
-if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
-  UIManager.setLayoutAnimationEnabledExperimental(true);
-}
-
 type EntryHubScreenProps = NativeStackScreenProps<RootStackParamList, 'EntryHub'>;
 type RailCategoryId = SpaceType | 'TOOLS';
 
-const TOOLS_ACCENT = '#0284C7';
-const TOOLS_SOFT_LIGHT = '#E0F2FE';
-const TOOLS_SOFT_DARK = 'rgba(2, 132, 199, 0.22)';
+const TOOLS_ACCENT = '#6D4AFF';
+const TOOLS_SOFT_LIGHT = '#EDE9FE';
+const TOOLS_SOFT_DARK = 'rgba(109, 74, 255, 0.22)';
 
 export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, route }) => {
   const { colors, isDark } = useAppTheme();
@@ -69,17 +66,18 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
   const [autoDetectedSpace, setAutoDetectedSpace] = useState<SpaceType | null>(null);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // Dedicated "Text AI" Calm NoteGPT Studio state
+  // Dedicated "Digest" AI Reading Studio state
   const [activeInputKind, setActiveInputKind] = useState<MultiInputKind>('text');
-  const [studioTab, setStudioTab] = useState<'text' | 'url' | 'more'>('text');
-  const [styleMenuOpen, setStyleMenuOpen] = useState<boolean>(false);
+  const [quickDigestInput, setQuickDigestInput] = useState<string>('');
   const [pasteTextInput, setPasteTextInput] = useState<string>('');
   const [articleUrlInput, setArticleUrlInput] = useState<string>('');
   const [summaryStyle, setSummaryStyle] = useState<TextSummaryStyle>('tldr');
   const [summaryResult, setSummaryResult] = useState<TextSummaryResult | null>(null);
   const [summaryModalVisible, setSummaryModalVisible] = useState<boolean>(false);
   const [editorModalVisible, setEditorModalVisible] = useState<boolean>(false);
+  const [articleModalVisible, setArticleModalVisible] = useState<boolean>(false);
   const [reloadingStyle, setReloadingStyle] = useState<boolean>(false);
+  const [keyboardVisible, setKeyboardVisible] = useState<boolean>(false);
 
   // Saved Text AI Library state
   const [savedItems, setSavedItems] = useState<SavedTextSummaryItem[]>([]);
@@ -94,7 +92,6 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
   useEffect(() => {
     if (route?.params?.openDigest) {
       setSelectedRail('TOOLS');
-      setStudioTab('text');
       setActiveInputKind('text');
     }
   }, [route?.params?.openDigest]);
@@ -102,6 +99,17 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
   useEffect(() => {
     setSelectedRail((prev) => (prev === 'TOOLS' ? prev : activeSpace));
   }, [activeSpace]);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -119,28 +127,22 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
     [activeInputKind]
   );
 
-  const activeAccent = isToolsMode ? currentInputMeta.accentColor : currentMeta.accentColor;
+  const activeAccent = isToolsMode ? TOOLS_ACCENT : currentMeta.accentColor;
   const activeSoftBg = isToolsMode
     ? isDark
-      ? currentInputMeta.softBgDark
-      : currentInputMeta.softBgLight
+      ? TOOLS_SOFT_DARK
+      : TOOLS_SOFT_LIGHT
     : isDark
       ? currentMeta.softBgDark
       : currentMeta.softBgLight;
 
-  const wordCount = useMemo(() => countWords(pasteTextInput), [pasteTextInput]);
+  const totalMinutesSaved = useMemo(
+    () =>
+      savedItems.reduce((sum, item) => sum + estimateMinutesSaved(item.wordCount || 0), 0),
+    [savedItems]
+  );
 
-  const wordsNeeded = Math.max(0, MIN_SUMMARY_WORDS - wordCount);
-  const isTextTooShort =
-    isToolsMode && studioTab === 'text' && wordCount < MIN_SUMMARY_WORDS;
-  const isTextTooLong =
-    isToolsMode && studioTab === 'text' && pasteTextInput.length > MAX_SUMMARY_CHARS;
-  const isUrlEmpty = isToolsMode && studioTab === 'url' && !articleUrlInput.trim();
-  const wordProgressPct = Math.min(100, Math.round((wordCount / MIN_SUMMARY_WORDS) * 100));
-  const estMinutesSaved = useMemo(() => estimateMinutesSaved(wordCount), [wordCount]);
-  const isDigestReady = isToolsMode && studioTab === 'text' && !isTextTooShort && !isTextTooLong;
-
-  const isCtaDisabled = submitting || isTextTooShort || isTextTooLong || isUrlEmpty || (isToolsMode && studioTab === 'more');
+  const isCtaDisabled = submitting;
 
   const animateFocusTransition = useCallback(() => {
     cardOpacity.setValue(0.35);
@@ -159,19 +161,6 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
       }),
     ]).start();
   }, [cardOpacity, cardTranslateY]);
-
-  const handleSelectInputKind = useCallback((kind: MultiInputKind) => {
-    if (kind === 'pdf') {
-      Alert.alert('Coming Soon', 'PDF & document summarization will be available in the next update.');
-      return;
-    }
-    if (kind === 'ocr') {
-      Alert.alert('Coming Soon', 'Screenshot & photo OCR summarization will be available in the next update.');
-      return;
-    }
-    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-    setActiveInputKind(kind);
-  }, []);
 
   const handleSelectRail = useCallback(
     (category: RailCategoryId) => {
@@ -197,11 +186,22 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
   );
 
   const runTextOrUrlSummary = useCallback(
-    async (styleOverride?: TextSummaryStyle, isModalSwitch = false) => {
+    async (
+      styleOverride?: TextSummaryStyle,
+      isModalSwitch = false,
+      kindOverride?: 'text' | 'url',
+      valueOverride?: string
+    ) => {
       const styleToUse = styleOverride || summaryStyle;
-      const isUrlMode = activeInputKind === 'url';
-      const trimmedText = pasteTextInput.trim();
-      const trimmedUrl = articleUrlInput.trim();
+      const isUrlMode = kindOverride ? kindOverride === 'url' : activeInputKind === 'url';
+      const trimmedText = (kindOverride === 'text' && valueOverride !== undefined
+        ? valueOverride
+        : pasteTextInput
+      ).trim();
+      const trimmedUrl = (kindOverride === 'url' && valueOverride !== undefined
+        ? valueOverride
+        : articleUrlInput
+      ).trim();
 
       if (isUrlMode && !trimmedUrl) {
         Alert.alert('Missing Article URL', 'Please paste a web article link starting with https://');
@@ -229,10 +229,12 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
       const sessionKey = `${isUrlMode ? 'url' : 'text'}:${styleToUse}:${sourcePayload.length}:${sourcePayload.slice(0, 64)}:${sourcePayload.slice(-64)}`;
       const cachedLocal = styleResultCacheRef.current.get(sessionKey);
       if (cachedLocal) {
+        setActiveInputKind(isUrlMode ? 'url' : 'text');
         setSummaryStyle(styleToUse);
         setSummaryResult(cachedLocal);
         setViewingFromLibrary(false);
         setEditorModalVisible(false);
+        setArticleModalVisible(false);
         setSummaryModalVisible(true);
         return;
       }
@@ -257,12 +259,15 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
           result,
           isModalSwitch && activeSavedId ? activeSavedId : undefined
         );
+        setActiveInputKind(isUrlMode ? 'url' : 'text');
         setSavedItems(updatedList);
         setActiveSavedId(savedItem.id);
         setViewingFromLibrary(false);
         setSummaryStyle(styleToUse);
         setSummaryResult(result);
         setEditorModalVisible(false);
+        setArticleModalVisible(false);
+        setQuickDigestInput('');
         setSummaryModalVisible(true);
       } catch (err: any) {
         Alert.alert('Summary Failed', err?.message || 'Could not summarize that input. Please try again.');
@@ -273,6 +278,26 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
     },
     [activeInputKind, articleUrlInput, pasteTextInput, summaryStyle, activeSavedId]
   );
+
+  const handleQuickDigestSubmit = useCallback(() => {
+    const trimmed = quickDigestInput.trim();
+    if (!trimmed) return;
+    const lower = trimmed.toLowerCase();
+    if (lower.startsWith('http://') || lower.startsWith('https://')) {
+      setActiveInputKind('url');
+      setArticleUrlInput(trimmed);
+      runTextOrUrlSummary(summaryStyle, false, 'url', trimmed);
+      return;
+    }
+    setActiveInputKind('text');
+    setPasteTextInput(trimmed);
+    if (countWords(trimmed) >= MIN_SUMMARY_WORDS) {
+      runTextOrUrlSummary(summaryStyle, false, 'text', trimmed);
+    } else {
+      setQuickDigestInput('');
+      setEditorModalVisible(true);
+    }
+  }, [quickDigestInput, summaryStyle, runTextOrUrlSummary]);
 
   const handleTogglePinSaved = useCallback(async (id: string) => {
     const next = await togglePinSummary(id);
@@ -340,15 +365,7 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
     navigation.navigate('MainTabs');
   }, [isToolsMode, runTextOrUrlSummary, selectedRail, setActiveSpace, navigation]);
 
-  const ctaLabel = isToolsMode
-    ? activeInputKind === 'url'
-      ? 'Summarize Article'
-      : isTextTooLong
-        ? 'Text Exceeds Limit'
-        : isTextTooShort && wordCount > 0
-          ? `Add ${wordsNeeded} More Word${wordsNeeded === 1 ? '' : 's'}`
-          : 'Summarize Text'
-    : `Open ${currentMeta.shortLabel} Feed`;
+  const ctaLabel = `Open ${currentMeta.shortLabel} Feed`;
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -399,321 +416,178 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
         style={styles.flex}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 4 : 0}>
-        <View style={[styles.body, { paddingBottom: Math.max(insets.bottom, 16) }]}>
-          <View style={styles.introRow}>
-            <Text style={styles.introHeadline}>
-              {isToolsMode ? 'Turn walls of text into gold' : 'Choose your focus'}
-            </Text>
-            <Text style={styles.introSub}>
-              {isToolsMode
-                ? 'Save minutes every single time you read.'
-                : 'Select one space at a time to dive right in.'}
-            </Text>
-          </View>
-
-          {/* ── Active Space Focus Hero Card ── */}
-          <Animated.View
-            style={[
-              styles.heroCard,
-              {
-                borderColor: `${activeAccent}45`,
-                opacity: cardOpacity,
-                transform: [{ translateY: cardTranslateY }],
-              },
-            ]}>
-            {/* Clean surface in Digest mode (no harsh arc behind Expand) */}
-            {!isToolsMode && (
-              <>
-                <View pointerEvents="none" style={[styles.ambientGlow, { backgroundColor: activeAccent }]} />
-                <View
-                  pointerEvents="none"
-                  style={[styles.ambientGlowInner, { backgroundColor: activeAccent }]}
-                />
-              </>
-            )}
-
-            {isToolsMode ? (
-              <View style={styles.studioContainer}>
-                {/* Quiet Segmented Control + Expand */}
-                <View style={styles.studioTopBar}>
-                  <View style={styles.studioSeg}>
-                    {(['text', 'url', 'more'] as const).map((tab) => {
-                      const active = studioTab === tab;
-                      const label = tab === 'text' ? 'Text' : tab === 'url' ? 'Article' : 'More';
-                      return (
-                        <TouchableOpacity
-                          key={tab}
-                          activeOpacity={0.8}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
-                          testID={`studio-tab-${tab}`}
-                          onPress={() => {
-                            LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
-                            setStyleMenuOpen(false);
-                            setStudioTab(tab);
-                            if (tab === 'text' || tab === 'url') {
-                              setActiveInputKind(tab);
-                            }
-                          }}
-                          style={[styles.studioSegBtn, active && styles.studioSegBtnActive]}>
-                          <Text style={[styles.studioSegText, active && styles.studioSegTextActive]}>
-                            {label}
-                          </Text>
-                        </TouchableOpacity>
-                      );
-                    })}
-                  </View>
-
-                  {studioTab === 'text' && (
-                    <TouchableOpacity
-                      testID="expand-text-editor-btn"
-                      activeOpacity={0.8}
-                      onPress={() => {
-                        setStyleMenuOpen(false);
-                        setEditorModalVisible(true);
-                      }}
-                      style={styles.studioExpandBtn}>
-                      <Text style={styles.studioExpandText}>⤢ Expand</Text>
-                    </TouchableOpacity>
-                  )}
-                </View>
-
-                {/* Open Content Surface */}
-                {studioTab === 'more' ? (
-                  <View style={styles.studioMoreWrap}>
-                    <Text style={styles.studioMoreLabel}>Smart Tools</Text>
-                    <TouchableOpacity
-                      testID="open-doc-scanner-btn"
-                      activeOpacity={0.8}
-                      onPress={() => navigation.navigate('DocumentScanner')}
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+        <View
+          style={[
+            styles.body,
+            { paddingBottom: keyboardVisible ? 10 : Math.max(insets.bottom, 16) },
+          ]}>
+          {/* ── Top 5-Icon Category Rail (always visible at eye level) ── */}
+          <View style={styles.railSection}>
+            <View style={styles.railRowCompact}>
+              {ENTRY_SPACES.map((space) => {
+                const isSelected = selectedRail === space.id;
+                const spaceTile = (
+                  <TouchableOpacity
+                    key={space.id}
+                    activeOpacity={0.8}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: isSelected }}
+                    accessibilityLabel={space.title}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      handleSelectRail(space.id);
+                    }}
+                    style={[
+                      styles.railItemCompact,
+                      isSelected && [
+                        styles.railItemActive,
+                        {
+                          borderColor: space.accentColor,
+                          shadowColor: space.accentColor,
+                        },
+                      ],
+                    ]}>
+                    <SpaceIcon space={space.id} size={34} />
+                    <Text
+                      numberOfLines={1}
                       style={[
-                        styles.studioComingCard,
-                        { borderColor: `${colors.primary}45` },
+                        styles.railItemLabelCompact,
+                        { color: isSelected ? space.accentColor : colors.textSecondary },
                       ]}>
-                      <View>
-                        <Text style={styles.studioComingTitle}>PDF &amp; Documents</Text>
-                        <Text style={styles.studioComingSub}>Research papers, decks &amp; contracts</Text>
-                      </View>
-                      <Text style={[styles.studioSoonTag, { color: colors.primary }]}>Open →</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      testID="open-ocr-scanner-btn"
-                      activeOpacity={0.8}
-                      onPress={() => navigation.navigate('OcrScanner')}
-                      style={[
-                        styles.studioComingCard,
-                        { borderColor: `${colors.primary}45` },
-                      ]}>
-                      <View>
-                        <Text style={styles.studioComingTitle}>Photo &amp; Screenshot OCR</Text>
-                        <Text style={styles.studioComingSub}>Snap book pages or whiteboards</Text>
-                      </View>
-                      <Text style={[styles.studioSoonTag, { color: colors.primary }]}>Open →</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : studioTab === 'url' ? (
-                  <View style={styles.studioUrlWrap}>
-                    <Text style={styles.studioUrlTitle}>Summarize any web article</Text>
-                    <Text style={styles.studioUrlSub}>
-                      Drop a blog, news, or Substack URL to distill its key insights cleanly.
+                      {space.shortLabel}
                     </Text>
-                    <View style={styles.studioUrlInputRow}>
-                      <TextInput
-                        style={styles.studioUrlInput}
-                        value={articleUrlInput}
-                        onChangeText={setArticleUrlInput}
-                        placeholder="https://..."
-                        placeholderTextColor={colors.textMuted}
-                        autoCapitalize="none"
-                        autoCorrect={false}
-                        keyboardType="url"
-                        returnKeyType="go"
-                        onSubmitEditing={handleOpenSpace}
-                        editable={!submitting}
-                      />
-                      {articleUrlInput.length > 0 && !submitting && (
-                        <TouchableOpacity
-                          onPress={() => setArticleUrlInput('')}
-                          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                          style={styles.clearBtn}>
-                          <Text style={styles.clearBtnText}>✕</Text>
-                        </TouchableOpacity>
-                      )}
-                    </View>
-                  </View>
-                ) : (
-                  <View style={styles.studioEditorArea}>
-                    <TextInput
-                      style={styles.studioTextInput}
-                      value={pasteTextInput}
-                      onChangeText={(v) => {
-                        if (styleMenuOpen) setStyleMenuOpen(false);
-                        setPasteTextInput(v);
-                      }}
-                      placeholder={`Paste at least ${MIN_SUMMARY_WORDS} words — notes, emails, or long articles…`}
-                      placeholderTextColor={colors.textMuted}
-                      multiline
-                      textAlignVertical="top"
-                      editable={!submitting}
-                    />
-                    {pasteTextInput.length === 0 ? (
-                      <View style={styles.starterRow}>
-                        {DIGEST_STARTER_SAMPLES.map((sample) => (
-                          <TouchableOpacity
-                            key={sample.id}
-                            testID={`starter-sample-${sample.id}`}
-                            activeOpacity={0.8}
-                            onPress={() => {
-                              setStyleMenuOpen(false);
-                              setPasteTextInput(sample.text);
-                            }}
-                            style={[
-                              styles.starterChip,
-                              sample.id === 'meeting'
-                                ? { backgroundColor: isDark ? 'rgba(139,108,255,0.20)' : '#EDE9FF' }
-                                : { backgroundColor: colors.surfaceSubtle, borderWidth: 1, borderColor: colors.border },
-                            ]}>
-                            <Text
-                              style={[
-                                styles.starterChipText,
-                                sample.id === 'meeting'
-                                  ? { color: isDark ? '#A78BFA' : '#6C47FF' }
-                                  : { color: colors.textSecondary },
-                              ]}>
-                              {sample.label}
-                            </Text>
-                          </TouchableOpacity>
-                        ))}
-                      </View>
-                    ) : (
-                      <View style={styles.studioClearRow}>
-                        <TouchableOpacity
-                          onPress={() => setPasteTextInput('')}
-                          hitSlop={{ top: 6, bottom: 6, left: 8, right: 8 }}>
-                          <Text style={styles.studioClearText}>Clear</Text>
-                        </TouchableOpacity>
-                      </View>
-                    )}
-                  </View>
-                )}
+                  </TouchableOpacity>
+                );
 
-                {/* Goal-Gradient Progress Bar + Unified Bottom Toolbar */}
-                {studioTab !== 'more' && (
-                  <View style={styles.studioBottomGroup}>
-                    {studioTab === 'text' && (
-                      <View style={styles.progressTrack}>
+                if (space.id === 'YOUTUBE') {
+                  return (
+                    <React.Fragment key="youtube-and-tools">
+                      {spaceTile}
+                      <TouchableOpacity
+                        activeOpacity={0.8}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: isToolsMode }}
+                        accessibilityLabel="Digest"
+                        testID="rail-tools-btn"
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          handleSelectRail('TOOLS');
+                        }}
+                        style={[
+                          styles.railItemCompact,
+                          isToolsMode && [
+                            styles.railItemActive,
+                            {
+                              borderColor: TOOLS_ACCENT,
+                              shadowColor: TOOLS_ACCENT,
+                            },
+                          ],
+                        ]}>
                         <View
                           style={[
-                            styles.progressFill,
-                            {
-                              width: `${wordProgressPct}%`,
-                              backgroundColor: isTextTooLong
-                                ? colors.danger
-                                : isDigestReady
-                                  ? colors.success
-                                  : colors.primary,
-                            },
-                          ]}
-                        />
-                      </View>
-                    )}
-
-                    <View style={styles.studioFooter}>
-                      {styleMenuOpen && (
-                        <View style={styles.studioStylePopover}>
-                          {SUMMARY_STYLE_OPTIONS.map((opt) => {
-                            const selected = opt.id === summaryStyle;
-                            return (
-                              <TouchableOpacity
-                                key={opt.id}
-                                activeOpacity={0.8}
-                                onPress={() => {
-                                  setSummaryStyle(opt.id);
-                                  setStyleMenuOpen(false);
-                                }}
-                                style={[
-                                  styles.studioStyleOption,
-                                  selected && { backgroundColor: activeSoftBg },
-                                ]}>
-                                <Text
-                                  style={[
-                                    styles.studioStyleOptionText,
-                                    selected && { color: activeAccent },
-                                  ]}>
-                                  {opt.label}
-                                </Text>
-                              </TouchableOpacity>
-                            );
-                          })}
+                            styles.toolsRailIcon,
+                            { backgroundColor: isDark ? TOOLS_SOFT_DARK : TOOLS_SOFT_LIGHT },
+                          ]}>
+                          <Text style={styles.toolsRailIconGlyph}>✦</Text>
                         </View>
-                      )}
-
-                      <View style={styles.studioFooterLeft}>
-                        <TouchableOpacity
-                          testID="studio-format-btn"
-                          activeOpacity={0.8}
-                          onPress={() => setStyleMenuOpen((prev) => !prev)}
-                          style={styles.studioFormatBtn}>
-                          <Text style={styles.studioFormatBtnText}>
-                            {SUMMARY_STYLE_OPTIONS.find((s) => s.id === summaryStyle)?.label || 'TL;DR'}
-                          </Text>
-                          <Text style={styles.studioFormatCaret}>⌄</Text>
-                        </TouchableOpacity>
-
                         <Text
                           numberOfLines={1}
                           style={[
-                            styles.studioWordHint,
-                            studioTab === 'text' && isTextTooLong
-                              ? { color: colors.danger }
-                              : isDigestReady
-                                ? { color: colors.success, fontFamily: FontFamily.bold }
-                                : studioTab === 'text' && isTextTooShort && wordCount > 0
-                                  ? { color: colors.primary }
-                                  : null,
+                            styles.railItemLabelCompact,
+                            { color: isToolsMode ? TOOLS_ACCENT : colors.textSecondary },
                           ]}>
-                          {studioTab === 'url'
-                            ? articleUrlInput.trim()
-                              ? 'Ready'
-                              : 'Paste URL'
-                            : isTextTooLong
-                              ? 'Too long'
-                              : isDigestReady
-                                ? `~${Math.max(1, estMinutesSaved)}m → 20s`
-                                : `${wordCount} / ${MIN_SUMMARY_WORDS} words`}
+                          Digest
                         </Text>
-                      </View>
-
-                      <TouchableOpacity
-                        activeOpacity={0.86}
-                        disabled={isCtaDisabled}
-                        accessibilityRole="button"
-                        accessibilityState={{ disabled: isCtaDisabled }}
-                        accessibilityLabel="Summarize"
-                        testID="entry-hub-cta"
-                        onPress={() => {
-                          setStyleMenuOpen(false);
-                          handleOpenSpace();
-                        }}
-                        style={[
-                          styles.studioSubmitBtnVivid,
-                          {
-                            backgroundColor: colors.primary,
-                            shadowColor: colors.primary,
-                          },
-                          isCtaDisabled && styles.studioSubmitBtnDisabled,
-                        ]}>
-                        {submitting ? (
-                          <ActivityIndicator size="small" color="#FFFFFF" />
-                        ) : (
-                          <Text style={styles.studioSubmitBtnVividText}>Summarize →</Text>
-                        )}
                       </TouchableOpacity>
-                    </View>
-                  </View>
-                )}
-              </View>
-            ) : (
+                    </React.Fragment>
+                  );
+                }
+                return spaceTile;
+              })}
+            </View>
+          </View>
+
+          <View style={styles.introRow}>
+            <Text style={styles.introHeadline}>
+              {isToolsMode ? 'AI Reading Studio' : 'Choose your focus'}
+            </Text>
+            {!keyboardVisible && (
+              <Text style={styles.introSub}>
+                {isToolsMode
+                  ? 'Pick what you want to summarize right now.'
+                  : 'Select one space at a time to dive right in.'}
+              </Text>
+            )}
+          </View>
+
+          {/* ── Active Space Focus Hero Card / Digest 2×2 Visual Bento ── */}
+          {isToolsMode ? (
+            <Animated.View
+              style={[
+                styles.flex,
+                {
+                  opacity: cardOpacity,
+                  transform: [{ translateY: cardTranslateY }],
+                },
+              ]}>
+              <DigestBentoHub
+                quickInput={quickDigestInput}
+                onChangeQuickInput={setQuickDigestInput}
+                onSubmitQuickInput={handleQuickDigestSubmit}
+                submitting={submitting}
+                savedCount={savedItems.length}
+                totalMinutesSaved={totalMinutesSaved}
+                keyboardVisible={keyboardVisible}
+                onPressText={() => {
+                  Keyboard.dismiss();
+                  setActiveInputKind('text');
+                  setEditorModalVisible(true);
+                }}
+                onPressArticle={() => {
+                  Keyboard.dismiss();
+                  setActiveInputKind('url');
+                  setArticleModalVisible(true);
+                }}
+                onPressPdf={() => {
+                  Keyboard.dismiss();
+                  navigation.navigate('DocumentScanner');
+                }}
+                onPressOcr={() => {
+                  Keyboard.dismiss();
+                  navigation.navigate('OcrScanner');
+                }}
+                onPressSample={() => {
+                  Keyboard.dismiss();
+                  setActiveInputKind('text');
+                  setPasteTextInput(DIGEST_STARTER_SAMPLES[0].text);
+                  setEditorModalVisible(true);
+                }}
+                onPressFullEditor={() => {
+                  Keyboard.dismiss();
+                  setActiveInputKind('text');
+                  setPasteTextInput(quickDigestInput);
+                  setQuickDigestInput('');
+                  setEditorModalVisible(true);
+                }}
+              />
+            </Animated.View>
+          ) : (
+            <Animated.View
+              style={[
+                styles.heroCard,
+                {
+                  borderColor: `${activeAccent}45`,
+                  opacity: cardOpacity,
+                  transform: [{ translateY: cardTranslateY }],
+                },
+              ]}>
+              <View pointerEvents="none" style={[styles.ambientGlow, { backgroundColor: activeAccent }]} />
+              <View
+                pointerEvents="none"
+                style={[styles.ambientGlowInner, { backgroundColor: activeAccent }]}
+              />
+
               <View style={styles.heroTopSection}>
                 <View style={styles.heroIconRow}>
                   <SpaceIcon space={currentMeta.id} size={56} />
@@ -740,9 +614,7 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
                   ))}
                 </View>
               </View>
-            )}
 
-            {!isToolsMode && (
               <View style={styles.heroBottomSection}>
                 <View style={styles.promptInputWrap}>
                   <Text style={[styles.promptSparkle, { color: activeAccent }]}>✦</Text>
@@ -831,90 +703,10 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
                   )}
                 </TouchableOpacity>
               </View>
-            )}
-          </Animated.View>
-
-          {/* ── Bottom 5-Icon Category Rail (4 Spaces + More AI Tools) ── */}
-          <View style={styles.railSection}>
-            <Text style={styles.railLabel}>Select a category</Text>
-            <View style={styles.railRowCompact}>
-              {ENTRY_SPACES.map((space) => {
-                const isSelected = selectedRail === space.id;
-                const spaceTile = (
-                  <TouchableOpacity
-                    key={space.id}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: isSelected }}
-                    accessibilityLabel={space.title}
-                    onPress={() => handleSelectRail(space.id)}
-                    style={[
-                      styles.railItemCompact,
-                      isSelected && [
-                        styles.railItemActive,
-                        {
-                          borderColor: space.accentColor,
-                          shadowColor: space.accentColor,
-                        },
-                      ],
-                    ]}>
-                    <SpaceIcon space={space.id} size={34} />
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.railItemLabelCompact,
-                        { color: isSelected ? space.accentColor : colors.textSecondary },
-                      ]}>
-                      {space.shortLabel}
-                    </Text>
-                  </TouchableOpacity>
-                );
-
-                if (space.id === 'YOUTUBE') {
-                  return (
-                    <React.Fragment key="youtube-and-tools">
-                      {spaceTile}
-                      <TouchableOpacity
-                        activeOpacity={0.8}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected: isToolsMode }}
-                        accessibilityLabel="Digest"
-                        testID="rail-tools-btn"
-                        onPress={() => handleSelectRail('TOOLS')}
-                        style={[
-                          styles.railItemCompact,
-                          isToolsMode && [
-                            styles.railItemActive,
-                            {
-                              borderColor: TOOLS_ACCENT,
-                              shadowColor: TOOLS_ACCENT,
-                            },
-                          ],
-                        ]}>
-                        <View
-                          style={[
-                            styles.toolsRailIcon,
-                            { backgroundColor: isDark ? TOOLS_SOFT_DARK : TOOLS_SOFT_LIGHT },
-                          ]}>
-                          <Text style={styles.toolsRailIconGlyph}>✦</Text>
-                        </View>
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.railItemLabelCompact,
-                            { color: isToolsMode ? TOOLS_ACCENT : colors.textSecondary },
-                          ]}>
-                          Digest
-                        </Text>
-                      </TouchableOpacity>
-                    </React.Fragment>
-                  );
-                }
-                return spaceTile;
-              })}
-            </View>
-          </View>
+            </Animated.View>
+          )}
         </View>
+        </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
 
       {/* ── Expandable Full-Screen Text Editor Sheet ── */}
@@ -925,8 +717,20 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation, rout
         stylePreset={summaryStyle}
         onChangeStyle={setSummaryStyle}
         submitting={submitting}
-        onSummarize={() => runTextOrUrlSummary()}
+        onSummarize={() => runTextOrUrlSummary(summaryStyle, false, 'text')}
         onClose={() => setEditorModalVisible(false)}
+      />
+
+      {/* ── Focused Web Article URL Sheet ── */}
+      <ArticleUrlModal
+        visible={articleModalVisible}
+        value={articleUrlInput}
+        onChangeText={setArticleUrlInput}
+        stylePreset={summaryStyle}
+        onChangeStyle={setSummaryStyle}
+        submitting={submitting}
+        onSummarize={() => runTextOrUrlSummary(summaryStyle, false, 'url')}
+        onClose={() => setArticleModalVisible(false)}
       />
 
       {/* ── Text / Article Summary Output Sheet ── */}

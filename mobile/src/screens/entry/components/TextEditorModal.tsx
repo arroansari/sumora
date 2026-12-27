@@ -1,10 +1,12 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState, useEffect } from 'react';
 import {
   View,
   Text,
   Modal,
   TextInput,
   TouchableOpacity,
+  TouchableWithoutFeedback,
+  Keyboard,
   KeyboardAvoidingView,
   Platform,
   ActivityIndicator,
@@ -18,6 +20,7 @@ import { FontFamily } from '../../../theme/typography';
 import { TextSummaryStyle } from '../../../services/api';
 import {
   SUMMARY_STYLE_OPTIONS,
+  DIGEST_STARTER_SAMPLES,
   MIN_SUMMARY_WORDS,
   MAX_SUMMARY_CHARS,
   countWords,
@@ -49,6 +52,23 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
   const insets = useSafeAreaInsets();
   const brandAccent = colors.primary;
   const brandSoft = isDark ? 'rgba(139, 108, 255, 0.20)' : '#EDE9FF';
+
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    if (!visible) {
+      setKeyboardVisible(false);
+      return;
+    }
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, [visible]);
 
   const words = useMemo(() => (visible ? countWords(value) : 0), [visible, value]);
   const chars = value.length;
@@ -110,7 +130,7 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
           style={styles.flex}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
           keyboardVerticalOffset={0}>
-          {/* Spacious Writing Canvas */}
+          {/* Spacious Writing Canvas (tapping footer/header dismisses keyboard) */}
           <View style={styles.editorWrap}>
             <View
               style={[
@@ -131,17 +151,45 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
                 autoFocus
                 editable={!submitting}
               />
+              {value.length === 0 && (
+                <View style={styles.starterRow}>
+                  {DIGEST_STARTER_SAMPLES.map((sample) => (
+                    <TouchableOpacity
+                      key={sample.id}
+                      testID={`editor-starter-${sample.id}`}
+                      activeOpacity={0.8}
+                      onPress={() => onChangeText(sample.text)}
+                      style={[
+                        styles.starterChip,
+                        sample.id === 'meeting'
+                          ? { backgroundColor: isDark ? 'rgba(139,108,255,0.20)' : '#EDE9FF' }
+                          : { backgroundColor: colors.surfaceSubtle, borderWidth: 1, borderColor: colors.border },
+                      ]}>
+                      <Text
+                        style={[
+                          styles.starterChipText,
+                          sample.id === 'meeting'
+                            ? { color: isDark ? '#A78BFA' : '#6C47FF' }
+                            : { color: colors.textSecondary },
+                        ]}>
+                        {sample.label}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              )}
             </View>
           </View>
 
           {/* Momentum & Delight Footer */}
+          <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
           <View
             style={[
               styles.footer,
               {
                 borderTopColor: colors.border,
                 backgroundColor: colors.card,
-                paddingBottom: Math.max(insets.bottom, 14),
+                paddingBottom: keyboardVisible ? 12 : Math.max(insets.bottom, 14),
               },
             ]}>
             <View style={[styles.progressTrack, { backgroundColor: colors.surfaceSubtle }]}>
@@ -178,9 +226,15 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
                     ? `~${Math.max(1, estMinutesSaved)} min read → 20 sec digest`
                     : `${words} / ${MIN_SUMMARY_WORDS} min words · ${chars.toLocaleString()} chars`}
               </Text>
-              {!overLimit && underMinWords && words > 0 && (
+              {keyboardVisible ? (
+                <TouchableOpacity
+                  onPress={Keyboard.dismiss}
+                  hitSlop={{ top: 8, bottom: 8, left: 10, right: 6 }}>
+                  <Text style={[styles.limitWarn, { color: brandAccent }]}>Hide Keyboard ⌄</Text>
+                </TouchableOpacity>
+              ) : !overLimit && underMinWords && words > 0 ? (
                 <Text style={[styles.limitWarn, { color: brandAccent }]}>+{wordsNeeded} more</Text>
-              )}
+              ) : null}
             </View>
 
             <View style={styles.styleRow}>
@@ -232,6 +286,7 @@ export const TextEditorModal: React.FC<TextEditorModalProps> = ({
               )}
             </TouchableOpacity>
           </View>
+          </TouchableWithoutFeedback>
         </KeyboardAvoidingView>
       </View>
     </Modal>
@@ -318,6 +373,21 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     lineHeight: 22,
     padding: 0,
+  },
+  starterRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    paddingTop: 10,
+  },
+  starterChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+  },
+  starterChipText: {
+    fontFamily: FontFamily.bold,
+    fontSize: 11.5,
   },
   footer: {
     borderTopWidth: 1,

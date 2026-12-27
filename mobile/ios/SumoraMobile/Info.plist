@@ -70,7 +70,7 @@
 		<string>UIInterfaceOrientationPortraitUpsideDown</string>
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
-	<true/>
+	<false/>
 	<key>NSCameraUsageDescription</key>
 	<string>Sumora uses your camera to scan book pages, whiteboards, and documents for instant AI OCR summaries.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

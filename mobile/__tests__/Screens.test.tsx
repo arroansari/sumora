@@ -210,7 +210,7 @@ describe('React Native Screens', () => {
     });
   });
 
-  test('EntryHubScreen switches to Digest rail option with studio controls', async () => {
+  test('EntryHubScreen switches to Digest rail option with 2x2 Visual Bento', async () => {
     const mockNav: any = { navigate: jest.fn(), goBack: jest.fn() };
     let tree: any;
     await ReactTestRenderer.act(async () => {
@@ -226,26 +226,34 @@ describe('React Native Screens', () => {
       toolsBtn.props.onPress();
     });
 
-    const drawerTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
-    expect(drawerTexts).toContain('Text');
-    expect(drawerTexts).toContain('Article');
-    expect(drawerTexts).toContain('More');
-    expect(drawerTexts).toContain('Summarize →');
-    expect(drawerTexts).toContain('0 / 100 words');
-    expect(drawerTexts).toContain('✦ Try Meeting Notes');
+    const bentoTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(bentoTexts).toContain('AI Reading Studio');
+    expect(bentoTexts).toContain('Text & Notes');
+    expect(bentoTexts).toContain('Web Article');
+    expect(bentoTexts).toContain('PDF & Docs');
+    expect(bentoTexts).toContain('Photo OCR');
 
-    // Tap 1-tap starter chip and confirm text unlocks ready payoff state
-    const starterBtn = tree.root.findAll(
-      (n: any) => n.props?.testID === 'starter-sample-meeting' && typeof n.props?.onPress === 'function'
+    // Tapping PDF & Docs navigates straight to DocumentScanner
+    const pdfCard = tree.root.findAll(
+      (n: any) => n.props?.testID === 'digest-card-pdf' && typeof n.props?.onPress === 'function'
     )[0];
-    expect(starterBtn).toBeDefined();
+    expect(pdfCard).toBeDefined();
     await ReactTestRenderer.act(async () => {
-      starterBtn.props.onPress();
+      pdfCard.props.onPress();
     });
-    const afterSampleTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
-    expect(afterSampleTexts.some((t: any) => typeof t === 'string' && t.includes('→ 20s'))).toBe(true);
+    expect(mockNav.navigate).toHaveBeenCalledWith('DocumentScanner');
 
-    // Navigates to SavedSummaries stack screen (instead of opening a modal)
+    // Tapping Photo OCR navigates straight to OcrScanner
+    const ocrCard = tree.root.findAll(
+      (n: any) => n.props?.testID === 'digest-card-ocr' && typeof n.props?.onPress === 'function'
+    )[0];
+    expect(ocrCard).toBeDefined();
+    await ReactTestRenderer.act(async () => {
+      ocrCard.props.onPress();
+    });
+    expect(mockNav.navigate).toHaveBeenCalledWith('OcrScanner');
+
+    // Navigates to SavedSummaries stack screen
     const savedBtn = tree.root.findAll(
       (n: any) => n.props?.testID === 'open-saved-library-btn' && typeof n.props?.onPress === 'function'
     )[0];

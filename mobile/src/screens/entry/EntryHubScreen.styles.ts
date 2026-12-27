@@ -67,8 +67,8 @@ export const createEntryHubStyles = (colors: ThemeColors, isDark: boolean) =>
     body: {
       flex: 1,
       paddingHorizontal: 20,
-      justifyContent: 'space-between',
-      gap: 16,
+      justifyContent: 'flex-start',
+      gap: 14,
     },
     introRow: {
       gap: 2,
@@ -288,11 +288,11 @@ export const createEntryHubStyles = (colors: ThemeColors, isDark: boolean) =>
       color: '#FFFFFF',
     },
 
-    // ── Bottom Category Rail ─────────────────────────────────────────────────
+    // ── Top Category Rail ────────────────────────────────────────────────────
     railSection: {
-      gap: 8,
-      paddingTop: 2,
-      paddingBottom: 6,
+      gap: 6,
+      paddingTop: 0,
+      paddingBottom: 2,
     },
     // ── Multi-Input Drawer (Option 4) ────────────────────────────────────────
     inputHeaderRow: {
@@ -750,9 +750,10 @@ export const createEntryHubStyles = (colors: ThemeColors, isDark: boolean) =>
     },
     railLabel: {
       fontFamily: FontFamily.semiBold,
-      fontSize: 12,
+      fontSize: 11.5,
       color: colors.textMuted,
-      textAlign: 'center',
+      textAlign: 'left',
+      paddingLeft: 2,
       letterSpacing: 0.2,
     },
     railRow: {
@@ -818,7 +819,7 @@ export const createEntryHubStyles = (colors: ThemeColors, isDark: boolean) =>
     toolsRailIconGlyph: {
       fontSize: 17,
       fontFamily: FontFamily.extraBold,
-      color: '#0284C7',
+      color: '#6D4AFF',
       includeFontPadding: false,
     },
   });
