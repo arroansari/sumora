@@ -9,7 +9,6 @@ import {
   Platform,
   Alert,
   StatusBar,
-  StyleSheet,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -17,7 +16,6 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useAppTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { usePlatform } from '../../context/PlatformContext';
-import { FontFamily } from '../../theme/typography';
 import { aiApi, TextSummaryResult, TextSummaryStyle } from '../../services/api';
 import { SpaceIcon } from '../../components/atoms/SpaceIcon';
 import { RootStackParamList } from '../../types/navigation.types';
@@ -42,15 +40,39 @@ import {
   togglePinSummary,
   deleteSavedSummary,
 } from './savedSummariesStorage';
+import { createEntryHubStyles } from './EntryHubScreen.styles';
 
 type EntryHubScreenProps = NativeStackScreenProps<RootStackParamList, 'EntryHub'>;
+
+const MAX_SESSION_STYLE_CACHE = 16;
+
+interface FeedTileProps {
+  space: (typeof ENTRY_SPACES)[number];
+  styles: ReturnType<typeof createEntryHubStyles>;
+  onSelect: (space: SpaceType) => void;
+}
+
+const FeedTile = React.memo<FeedTileProps>(({ space, styles, onSelect }) => (
+  <TouchableOpacity
+    testID={`feed-tile-${space.id.toLowerCase()}`}
+    activeOpacity={0.82}
+    accessibilityRole="button"
+    accessibilityLabel={space.title}
+    onPress={() => onSelect(space.id)}
+    style={styles.feedTile}>
+    <SpaceIcon space={space.id} size={38} />
+    <Text numberOfLines={1} style={styles.feedTileLabel}>
+      {space.shortLabel}
+    </Text>
+  </TouchableOpacity>
+));
 
 export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) => {
   const { colors, isDark } = useAppTheme();
   const { user, logout } = useAuth();
   const { setActiveSpace } = usePlatform();
   const insets = useSafeAreaInsets();
-  const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
+  const styles = useMemo(() => createEntryHubStyles(colors, isDark), [colors, isDark]);
 
   const [quickDigestInput, setQuickDigestInput] = useState<string>('');
   const [activeInputKind, setActiveInputKind] = useState<'text' | 'url'>('text');
@@ -62,21 +84,33 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
   const [reloadingStyle, setReloadingStyle] = useState<boolean>(false);
   const [keyboardVisible, setKeyboardVisible] = useState<boolean>(false);
 
-  // Modals
   const [editorModalVisible, setEditorModalVisible] = useState<boolean>(false);
   const [articleModalVisible, setArticleModalVisible] = useState<boolean>(false);
   const [summaryModalVisible, setSummaryModalVisible] = useState<boolean>(false);
   const [accountModalVisible, setAccountModalVisible] = useState<boolean>(false);
 
-  // Saved Library state
   const [savedItems, setSavedItems] = useState<SavedTextSummaryItem[]>([]);
   const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
 
   const styleResultCacheRef = useRef<Map<string, TextSummaryResult>>(new Map());
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    const cache = styleResultCacheRef.current;
+    return () => {
+      mountedRef.current = false;
+      cache.clear();
+    };
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      loadSavedSummaries().then(setSavedItems).catch(() => {});
+      loadSavedSummaries()
+        .then((items) => {
+          if (mountedRef.current) setSavedItems(items);
+        })
+        .catch(() => {});
     }, [])
   );
 
@@ -96,7 +130,12 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
     [savedItems]
   );
 
-  const userInitial = (user?.email?.trim()?.[0] || 'S').toUpperCase();
+  const userInitial = useMemo(() => (user?.email?.trim()?.[0] || 'S').toUpperCase(), [user?.email]);
+
+  const activeIsPinned = useMemo(
+    () => Boolean(activeSavedId && savedItems.some((it) => it.id === activeSavedId && it.pinned)),
+    [activeSavedId, savedItems]
+  );
 
   const runTextOrUrlSummary = useCallback(
     async (
@@ -161,8 +200,9 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         const result = await aiApi.summarizeText(
           isUrlMode ? { url: trimmedUrl, style: styleToUse } : { text: trimmedText, style: styleToUse }
         );
+        if (!mountedRef.current) return;
         if (result.provider !== 'extractive-fallback') {
-          if (styleResultCacheRef.current.size >= 16) {
+          if (styleResultCacheRef.current.size >= MAX_SESSION_STYLE_CACHE) {
             styleResultCacheRef.current.clear();
           }
           styleResultCacheRef.current.set(sessionKey, result);
@@ -171,6 +211,7 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
           result,
           isModalSwitch && activeSavedId ? activeSavedId : undefined
         );
+        if (!mountedRef.current) return;
         setActiveInputKind(isUrlMode ? 'url' : 'text');
         setSavedItems(updatedList);
         setActiveSavedId(savedItem.id);
@@ -181,15 +222,23 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         setQuickDigestInput('');
         setSummaryModalVisible(true);
       } catch (err: any) {
-        Alert.alert('Summary Failed', err?.message || 'Could not summarize that input. Please try again.');
+        if (mountedRef.current) {
+          Alert.alert(
+            'Summary Failed',
+            err?.message || 'Could not summarize that input. Please try again.'
+          );
+        }
       } finally {
-        setSubmitting(false);
-        setReloadingStyle(false);
+        if (mountedRef.current) {
+          setSubmitting(false);
+          setReloadingStyle(false);
+        }
       }
     },
     [activeInputKind, articleUrlInput, pasteTextInput, summaryStyle, activeSavedId]
   );
 
+  // Stable callbacks prevent DigestBentoHub & memoized modals from re-rendering unnecessarily
   const handleQuickDigestSubmit = useCallback(() => {
     const trimmed = quickDigestInput.trim();
     if (!trimmed) return;
@@ -210,6 +259,61 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
     }
   }, [quickDigestInput, summaryStyle, runTextOrUrlSummary]);
 
+  const handleOpenTextEditor = useCallback(() => {
+    Keyboard.dismiss();
+    setActiveInputKind('text');
+    setEditorModalVisible(true);
+  }, []);
+
+  const handleOpenArticleModal = useCallback(() => {
+    Keyboard.dismiss();
+    setActiveInputKind('url');
+    setArticleModalVisible(true);
+  }, []);
+
+  const handleOpenPdfScanner = useCallback(() => {
+    Keyboard.dismiss();
+    navigation.navigate('DocumentScanner');
+  }, [navigation]);
+
+  const handleOpenOcrScanner = useCallback(() => {
+    Keyboard.dismiss();
+    navigation.navigate('OcrScanner');
+  }, [navigation]);
+
+  const handleTrySample = useCallback(() => {
+    Keyboard.dismiss();
+    setActiveInputKind('text');
+    setPasteTextInput(DIGEST_STARTER_SAMPLES[0].text);
+    setEditorModalVisible(true);
+  }, []);
+
+  const handleOpenFullEditorFromQuick = useCallback(() => {
+    Keyboard.dismiss();
+    setActiveInputKind('text');
+    setPasteTextInput(quickDigestInput);
+    setQuickDigestInput('');
+    setEditorModalVisible(true);
+  }, [quickDigestInput]);
+
+  const handleOpenSaved = useCallback(() => {
+    Keyboard.dismiss();
+    navigation.navigate('SavedSummaries');
+  }, [navigation]);
+
+  const handleOpenAccount = useCallback(() => {
+    Keyboard.dismiss();
+    setAccountModalVisible(true);
+  }, []);
+
+  const handleCloseAccount = useCallback(() => {
+    setAccountModalVisible(false);
+  }, []);
+
+  const handleOpenProfile = useCallback(() => {
+    navigation.navigate('MainTabs', { screen: 'Profile' } as any);
+  }, [navigation]);
+
   const handleOpenFeed = useCallback(
     (space: SpaceType) => {
       Keyboard.dismiss();
@@ -219,32 +323,64 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
     [setActiveSpace, navigation]
   );
 
-  const handleTogglePinSaved = useCallback(async (id: string) => {
-    const next = await togglePinSummary(id);
-    setSavedItems(next);
-  }, []);
+  const handleCloseEditor = useCallback(() => setEditorModalVisible(false), []);
+  const handleCloseArticle = useCallback(() => setArticleModalVisible(false), []);
+  const handleCloseSummary = useCallback(() => setSummaryModalVisible(false), []);
 
-  const handleDeleteSaved = useCallback((id: string) => {
+  const handleSummarizeFromEditor = useCallback(() => {
+    runTextOrUrlSummary(summaryStyle, false, 'text');
+  }, [runTextOrUrlSummary, summaryStyle]);
+
+  const handleSummarizeFromArticle = useCallback(() => {
+    runTextOrUrlSummary(summaryStyle, false, 'url');
+  }, [runTextOrUrlSummary, summaryStyle]);
+
+  const handleChangeSummaryStyle = useCallback(
+    (nextStyle: TextSummaryStyle) => {
+      if (nextStyle === summaryStyle) return;
+      runTextOrUrlSummary(nextStyle, true);
+    },
+    [summaryStyle, runTextOrUrlSummary]
+  );
+
+  const handleTogglePinSaved = useCallback(async () => {
+    if (!activeSavedId) return;
+    const next = await togglePinSummary(activeSavedId);
+    if (mountedRef.current) setSavedItems(next);
+  }, [activeSavedId]);
+
+  const handleDeleteSaved = useCallback(() => {
+    if (!activeSavedId) return;
     Alert.alert('Delete Summary?', 'This saved summary will be removed from your library.', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          const next = await deleteSavedSummary(id);
+          const next = await deleteSavedSummary(activeSavedId);
+          if (!mountedRef.current) return;
           setSavedItems(next);
           setSummaryModalVisible(false);
           setActiveSavedId(null);
         },
       },
     ]);
-  }, []);
+  }, [activeSavedId]);
+
+  const containerStyle = useMemo(
+    () => [styles.container, { paddingTop: insets.top }],
+    [styles.container, insets.top]
+  );
+
+  const bodyStyle = useMemo(
+    () => [styles.body, { paddingBottom: keyboardVisible ? 10 : Math.max(insets.bottom, 16) }],
+    [styles.body, keyboardVisible, insets.bottom]
+  );
 
   return (
-    <View style={[styles.container, { paddingTop: insets.top }]}>
+    <View style={containerStyle}>
       <StatusBar barStyle={isDark ? 'light-content' : 'dark-content'} />
 
-      {/* ── Unified Brand Header (Saved + 1-Tap Account/Logout Avatar) ── */}
       <View style={styles.header}>
         <View style={styles.brandRow}>
           <View style={styles.brandMark}>
@@ -257,20 +393,9 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
           <TouchableOpacity
             testID="open-saved-library-btn"
             activeOpacity={0.82}
-            onPress={() => {
-              Keyboard.dismiss();
-              navigation.navigate('SavedSummaries');
-            }}
-            style={[
-              styles.savedPill,
-              {
-                backgroundColor: isDark ? 'rgba(109, 74, 255, 0.22)' : '#EDE9FE',
-                borderColor: isDark ? 'rgba(167, 139, 250, 0.45)' : '#C4B5FD',
-              },
-            ]}>
-            <Text style={[styles.savedPillText, { color: colors.primary }]}>
-              Saved ({savedItems.length})
-            </Text>
+            onPress={handleOpenSaved}
+            style={styles.savedPill}>
+            <Text style={styles.savedPillText}>Saved ({savedItems.length})</Text>
           </TouchableOpacity>
 
           <TouchableOpacity
@@ -278,10 +403,7 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
             accessibilityRole="button"
             accessibilityLabel="Account and Log Out"
             activeOpacity={0.82}
-            onPress={() => {
-              Keyboard.dismiss();
-              setAccountModalVisible(true);
-            }}
+            onPress={handleOpenAccount}
             style={styles.avatarBtn}>
             <Text style={styles.avatarText}>{userInitial}</Text>
           </TouchableOpacity>
@@ -293,15 +415,10 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         keyboardVerticalOffset={Platform.OS === 'ios' ? 4 : 0}>
         <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
-          <View
-            style={[
-              styles.body,
-              { paddingBottom: keyboardVisible ? 10 : Math.max(insets.bottom, 16) },
-            ]}>
-            {/* ── Section 1: Instant AI Summarizers (Exact 2×2 Artwork & Icons) ── */}
+          <View style={bodyStyle}>
             <View style={styles.sectionHeaderRow}>
               <Text style={styles.sectionLabel}>AI Summarizers</Text>
-              <Text style={[styles.sectionHint, { color: colors.primary }]}>Instant</Text>
+              <Text style={styles.sectionHint}>Instant</Text>
             </View>
 
             <View style={styles.bentoWrap}>
@@ -313,41 +430,15 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
                 savedCount={savedItems.length}
                 totalMinutesSaved={totalMinutesSaved}
                 keyboardVisible={keyboardVisible}
-                onPressText={() => {
-                  Keyboard.dismiss();
-                  setActiveInputKind('text');
-                  setEditorModalVisible(true);
-                }}
-                onPressArticle={() => {
-                  Keyboard.dismiss();
-                  setActiveInputKind('url');
-                  setArticleModalVisible(true);
-                }}
-                onPressPdf={() => {
-                  Keyboard.dismiss();
-                  navigation.navigate('DocumentScanner');
-                }}
-                onPressOcr={() => {
-                  Keyboard.dismiss();
-                  navigation.navigate('OcrScanner');
-                }}
-                onPressSample={() => {
-                  Keyboard.dismiss();
-                  setActiveInputKind('text');
-                  setPasteTextInput(DIGEST_STARTER_SAMPLES[0].text);
-                  setEditorModalVisible(true);
-                }}
-                onPressFullEditor={() => {
-                  Keyboard.dismiss();
-                  setActiveInputKind('text');
-                  setPasteTextInput(quickDigestInput);
-                  setQuickDigestInput('');
-                  setEditorModalVisible(true);
-                }}
+                onPressText={handleOpenTextEditor}
+                onPressArticle={handleOpenArticleModal}
+                onPressPdf={handleOpenPdfScanner}
+                onPressOcr={handleOpenOcrScanner}
+                onPressSample={handleTrySample}
+                onPressFullEditor={handleOpenFullEditorFromQuick}
               />
             </View>
 
-            {/* ── Section 2: Explore Feeds (Exact 4 SpaceIcons, hidden while typing) ── */}
             {!keyboardVisible && (
               <View style={styles.feedsSection}>
                 <View style={styles.sectionHeaderRow}>
@@ -357,19 +448,12 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
 
                 <View style={styles.feedsRow}>
                   {ENTRY_SPACES.map((space) => (
-                    <TouchableOpacity
+                    <FeedTile
                       key={space.id}
-                      testID={`feed-tile-${space.id.toLowerCase()}`}
-                      activeOpacity={0.82}
-                      accessibilityRole="button"
-                      accessibilityLabel={space.title}
-                      onPress={() => handleOpenFeed(space.id)}
-                      style={styles.feedTile}>
-                      <SpaceIcon space={space.id} size={38} />
-                      <Text numberOfLines={1} style={styles.feedTileLabel}>
-                        {space.shortLabel}
-                      </Text>
-                    </TouchableOpacity>
+                      space={space}
+                      styles={styles}
+                      onSelect={handleOpenFeed}
+                    />
                   ))}
                 </View>
               </View>
@@ -378,18 +462,16 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
 
-      {/* ── Quick Account & Logout Sheet ── */}
       <AccountQuickModal
         visible={accountModalVisible}
         email={user?.email}
         savedCount={savedItems.length}
-        onClose={() => setAccountModalVisible(false)}
-        onOpenSaved={() => navigation.navigate('SavedSummaries')}
-        onOpenProfile={() => navigation.navigate('MainTabs', { screen: 'Profile' } as any)}
+        onClose={handleCloseAccount}
+        onOpenSaved={handleOpenSaved}
+        onOpenProfile={handleOpenProfile}
         onLogout={logout}
       />
 
-      {/* ── Expandable Full-Screen Text Editor Sheet ── */}
       <TextEditorModal
         visible={editorModalVisible}
         value={pasteTextInput}
@@ -397,11 +479,10 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         stylePreset={summaryStyle}
         onChangeStyle={setSummaryStyle}
         submitting={submitting}
-        onSummarize={() => runTextOrUrlSummary(summaryStyle, false, 'text')}
-        onClose={() => setEditorModalVisible(false)}
+        onSummarize={handleSummarizeFromEditor}
+        onClose={handleCloseEditor}
       />
 
-      {/* ── Focused Web Article URL Sheet ── */}
       <ArticleUrlModal
         visible={articleModalVisible}
         value={articleUrlInput}
@@ -409,11 +490,10 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         stylePreset={summaryStyle}
         onChangeStyle={setSummaryStyle}
         submitting={submitting}
-        onSummarize={() => runTextOrUrlSummary(summaryStyle, false, 'url')}
-        onClose={() => setArticleModalVisible(false)}
+        onSummarize={handleSummarizeFromArticle}
+        onClose={handleCloseArticle}
       />
 
-      {/* ── Text / Article Summary Output Sheet ── */}
       <TextSummaryModal
         visible={summaryModalVisible}
         result={summaryResult}
@@ -421,163 +501,12 @@ export const EntryHubScreen: React.FC<EntryHubScreenProps> = ({ navigation }) =>
         loadingStyle={reloadingStyle}
         allowRestyle
         savedBadge={Boolean(activeSavedId)}
-        isPinned={Boolean(activeSavedId && savedItems.find((it) => it.id === activeSavedId)?.pinned)}
-        onTogglePin={activeSavedId ? () => handleTogglePinSaved(activeSavedId) : undefined}
-        onDelete={activeSavedId ? () => handleDeleteSaved(activeSavedId) : undefined}
-        onChangeStyle={(nextStyle) => {
-          if (nextStyle === summaryStyle) return;
-          runTextOrUrlSummary(nextStyle, true);
-        }}
-        onClose={() => setSummaryModalVisible(false)}
+        isPinned={activeIsPinned}
+        onTogglePin={activeSavedId ? handleTogglePinSaved : undefined}
+        onDelete={activeSavedId ? handleDeleteSaved : undefined}
+        onChangeStyle={handleChangeSummaryStyle}
+        onClose={handleCloseSummary}
       />
     </View>
   );
 };
-
-const createStyles = (colors: any, isDark: boolean) =>
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: colors.background,
-    },
-    flex: {
-      flex: 1,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 18,
-      paddingTop: 8,
-      paddingBottom: 12,
-    },
-    brandRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 9,
-    },
-    brandMark: {
-      width: 32,
-      height: 32,
-      borderRadius: 10,
-      backgroundColor: colors.primary,
-      alignItems: 'center',
-      justifyContent: 'center',
-      shadowColor: colors.primary,
-      shadowOffset: { width: 0, height: 4 },
-      shadowOpacity: 0.28,
-      shadowRadius: 8,
-      elevation: 4,
-    },
-    brandMarkText: {
-      fontFamily: FontFamily.extraBold,
-      fontSize: 16,
-      color: '#FFFFFF',
-      includeFontPadding: false,
-    },
-    brandName: {
-      fontFamily: FontFamily.extraBold,
-      fontSize: 18,
-      color: colors.textPrimary,
-      letterSpacing: -0.3,
-    },
-    headerRight: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-    },
-    savedPill: {
-      paddingHorizontal: 12,
-      paddingVertical: 6.5,
-      borderRadius: 999,
-      borderWidth: 1,
-    },
-    savedPillText: {
-      fontFamily: FontFamily.bold,
-      fontSize: 11.5,
-      letterSpacing: 0.1,
-    },
-    avatarBtn: {
-      width: 34,
-      height: 34,
-      borderRadius: 17,
-      backgroundColor: colors.primary,
-      borderWidth: 2,
-      borderColor: isDark ? 'rgba(255,255,255,0.22)' : '#FFFFFF',
-      alignItems: 'center',
-      justifyContent: 'center',
-      shadowColor: colors.primary,
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: 0.28,
-      shadowRadius: 6,
-      elevation: 3,
-    },
-    avatarText: {
-      fontFamily: FontFamily.extraBold,
-      fontSize: 13.5,
-      color: '#FFFFFF',
-      includeFontPadding: false,
-    },
-    body: {
-      flex: 1,
-      paddingHorizontal: 18,
-      gap: 10,
-    },
-    sectionHeaderRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      paddingHorizontal: 2,
-    },
-    sectionLabel: {
-      fontFamily: FontFamily.extraBold,
-      fontSize: 11.5,
-      letterSpacing: 0.7,
-      textTransform: 'uppercase',
-      color: colors.textMuted,
-    },
-    sectionHint: {
-      fontFamily: FontFamily.bold,
-      fontSize: 11.5,
-    },
-    sectionSubHint: {
-      fontFamily: FontFamily.semiBold,
-      fontSize: 11.5,
-      color: colors.textMuted,
-    },
-    bentoWrap: {
-      flex: 1,
-      minHeight: 0,
-    },
-    feedsSection: {
-      gap: 9,
-      paddingTop: 4,
-    },
-    feedsRow: {
-      flexDirection: 'row',
-      gap: 9,
-    },
-    feedTile: {
-      flex: 1,
-      backgroundColor: colors.card,
-      borderRadius: 18,
-      borderWidth: 1,
-      borderColor: colors.border,
-      paddingVertical: 11,
-      paddingHorizontal: 4,
-      alignItems: 'center',
-      justifyContent: 'center',
-      gap: 6,
-      shadowColor: isDark ? '#000000' : colors.primary,
-      shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: isDark ? 0.35 : 0.07,
-      shadowRadius: 12,
-      elevation: 2,
-    },
-    feedTileLabel: {
-      fontFamily: FontFamily.bold,
-      fontSize: 11.5,
-      color: colors.textPrimary,
-      letterSpacing: -0.1,
-    },
-  });
