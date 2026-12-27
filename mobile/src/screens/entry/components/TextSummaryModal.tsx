@@ -27,6 +27,7 @@ interface TextSummaryModalProps {
   isPinned?: boolean;
   onTogglePin?: () => void;
   onDelete?: () => void;
+  onEditExtractedText?: (text: string) => void;
   onChangeStyle: (style: TextSummaryStyle) => void;
   onClose: () => void;
 }
@@ -41,6 +42,7 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
   isPinned = false,
   onTogglePin,
   onDelete,
+  onEditExtractedText,
   onChangeStyle,
   onClose,
 }) => {
@@ -219,9 +221,25 @@ export const TextSummaryModal: React.FC<TextSummaryModalProps> = ({
                     </Text>
                   </TouchableOpacity>
                   {showRawOcr && (
-                    <Text selectable style={[styles.bodyText, { color: colors.textSecondary }]}>
-                      {result.extractedText}
-                    </Text>
+                    <>
+                      <Text selectable style={[styles.bodyText, { color: colors.textSecondary }]}>
+                        {result.extractedText}
+                      </Text>
+                      {onEditExtractedText && (
+                        <TouchableOpacity
+                          testID="edit-extracted-ocr-btn"
+                          activeOpacity={0.82}
+                          onPress={() => onEditExtractedText(result.extractedText || '')}
+                          style={[
+                            styles.editExtractedBtn,
+                            { backgroundColor: accentSoft, borderColor: accent },
+                          ]}>
+                          <Text style={[styles.editExtractedBtnText, { color: accent }]}>
+                            Edit Text &amp; Re-summarize ↗
+                          </Text>
+                        </TouchableOpacity>
+                      )}
+                    </>
                   )}
                 </View>
               )}
@@ -325,6 +343,18 @@ const styles = StyleSheet.create({
   deleteBtnText: {
     fontFamily: FontFamily.bold,
     fontSize: 13.5,
+  },
+  editExtractedBtn: {
+    marginTop: 4,
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 10,
+    borderWidth: 1,
+  },
+  editExtractedBtnText: {
+    fontFamily: FontFamily.bold,
+    fontSize: 12,
   },
   scrollContent: {
     padding: 18,

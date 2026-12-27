@@ -1,7 +1,7 @@
 export interface SelectedOcrImage {
   id: string;
   uri?: string;
-  base64: string;
+  base64?: string;
   mimeType: string;
   label: string;
   isSample?: boolean;
@@ -12,13 +12,20 @@ export type PickerOutcome =
   | { status: 'cancelled' }
   | { status: 'unavailable'; reason: string };
 
-export const MAX_OCR_PAGES = 5;
+export const MAX_LOCAL_OCR_PAGES = 10;
+export const MAX_CLOUD_OCR_PAGES = 5;
+export const MAX_OCR_PAGES = MAX_LOCAL_OCR_PAGES;
 export const OCR_LANGUAGE_OPTIONS = ['Auto', 'English', 'Hindi', 'Spanish'] as const;
 
-// OCR-tuned capture settings: sharp enough for small book text while cutting upload size ~55%
+// OCR-tuned capture settings: sharp enough for small book text while cutting upload/RAM size ~55%
 const OCR_MAX_DIMENSION = 1280;
 const OCR_IMAGE_QUALITY = 0.65;
 const MAX_SINGLE_BASE64_LENGTH = 8 * 1024 * 1024; // ~6MB raw binary
+
+export interface PickOcrImagesOptions {
+  /** Include base64 payloads so Gemini Vision fallback works without re-picking. */
+  includeBase64?: boolean;
+}
 
 // Cache native module lookup once instead of calling require() on every tap
 let cachedPickerModule: any = undefined;
@@ -56,11 +63,13 @@ export function createSampleOcrPage(pageNumber: number): SelectedOcrImage {
 }
 
 /**
- * Picks compressed photo(s) tuned for fast, accurate Gemini Vision OCR uploads.
+ * Picks compressed photo(s) tuned for fast on-device OCR (Apple Vision / ML Kit)
+ * with optional base64 retained for Gemini Vision fallback.
  */
 export async function pickOcrImages(
   source: 'camera' | 'gallery',
-  remainingSlots: number
+  remainingSlots: number,
+  opts: PickOcrImagesOptions = {}
 ): Promise<PickerOutcome> {
   if (remainingSlots <= 0) {
     return { status: 'cancelled' };
@@ -75,9 +84,10 @@ export async function pickOcrImages(
     };
   }
 
+  const includeBase64 = opts.includeBase64 ?? true;
   const options = {
     mediaType: 'photo',
-    includeBase64: true,
+    includeBase64,
     quality: OCR_IMAGE_QUALITY,
     maxWidth: OCR_MAX_DIMENSION,
     maxHeight: OCR_MAX_DIMENSION,
@@ -104,15 +114,20 @@ export async function pickOcrImages(
 
     for (let i = 0; i < assets.length && picked.length < remainingSlots; i++) {
       const a = assets[i];
-      if (!a?.base64) continue;
-      if (a.base64.length > MAX_SINGLE_BASE64_LENGTH) {
-        skippedOversize++;
-        continue;
+      const hasUri = typeof a?.uri === 'string' && a.uri.length > 0;
+      const hasBase64 = typeof a?.base64 === 'string' && a.base64.length > 0;
+      if (!hasUri && !hasBase64) continue;
+      if (hasBase64 && a.base64.length > MAX_SINGLE_BASE64_LENGTH) {
+        if (!hasUri) {
+          skippedOversize++;
+          continue;
+        }
       }
       picked.push({
         id: `img_${Date.now()}_${i}`,
-        uri: a.uri,
-        base64: a.base64,
+        uri: hasUri ? a.uri : undefined,
+        base64:
+          hasBase64 && a.base64.length <= MAX_SINGLE_BASE64_LENGTH ? a.base64 : undefined,
         mimeType: a.type || 'image/jpeg',
         label: a.fileName || `Page ${i + 1}`,
       });

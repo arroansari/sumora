@@ -16,18 +16,31 @@ import { useAppTheme } from '../../context/ThemeContext';
 import { FontFamily } from '../../theme/typography';
 import { aiApi, TextSummaryResult, TextSummaryStyle } from '../../services/api';
 import { RootStackParamList } from '../../types/navigation.types';
-import { SUMMARY_STYLE_OPTIONS } from './spaceCatalog';
+import {
+  SUMMARY_STYLE_OPTIONS,
+  MIN_SUMMARY_WORDS,
+  countWords,
+} from './spaceCatalog';
 import {
   SelectedOcrImage,
-  MAX_OCR_PAGES,
+  MAX_LOCAL_OCR_PAGES,
+  MAX_CLOUD_OCR_PAGES,
   OCR_LANGUAGE_OPTIONS,
   createSampleOcrPage,
   pickOcrImages,
 } from './ocrImageAdapter';
+import {
+  isOnDeviceOcrAvailable,
+  getOnDeviceOcrEngineLabel,
+  extractTextOnDevice,
+  OnDeviceOcrResult,
+} from './onDeviceOcr';
 import { upsertSavedSummary, togglePinSummary, deleteSavedSummary } from './savedSummariesStorage';
 import { TextSummaryModal } from './components/TextSummaryModal';
+import { TextEditorModal } from './components/TextEditorModal';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'OcrScanner'>;
+type OcrEngineMode = 'on-device' | 'cloud';
 
 const MAX_OCR_CACHE_ENTRIES = 8;
 
@@ -76,11 +89,20 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
   const brandSoft = isDark ? 'rgba(139, 108, 255, 0.20)' : '#EDE9FF';
   const emeraldSoft = isDark ? 'rgba(16, 185, 129, 0.16)' : '#E6F8F1';
 
+  const localOcrAvailable = useMemo(() => isOnDeviceOcrAvailable(), []);
+  const localEngineLabel = useMemo(() => getOnDeviceOcrEngineLabel(), []);
+
+  const [engineMode, setEngineMode] = useState<OcrEngineMode>(
+    localOcrAvailable ? 'on-device' : 'cloud'
+  );
   const [pages, setPages] = useState<SelectedOcrImage[]>([]);
   const [language, setLanguage] = useState<string>('Auto');
   const [stylePreset, setStylePreset] = useState<TextSummaryStyle>('tldr');
   const [scanning, setScanning] = useState<boolean>(false);
   const [scanStage, setScanStage] = useState<1 | 2 | 3>(1);
+  const [scanModeActive, setScanModeActive] = useState<OcrEngineMode>(
+    localOcrAvailable ? 'on-device' : 'cloud'
+  );
 
   const [result, setResult] = useState<TextSummaryResult | null>(null);
   const [summaryVisible, setSummaryVisible] = useState<boolean>(false);
@@ -88,16 +110,29 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
   const [activeSavedId, setActiveSavedId] = useState<string | null>(null);
   const [isPinned, setIsPinned] = useState<boolean>(false);
 
-  // Cache OCR outputs per style for the current scan batch + track active timers safely
+  // Editable extracted OCR text modal state
+  const [editorVisible, setEditorVisible] = useState<boolean>(false);
+  const [editorText, setEditorText] = useState<string>('');
+  const [editorSubmitting, setEditorSubmitting] = useState<boolean>(false);
+
+  // Cache OCR outputs per style + keep last extracted on-device text to avoid re-scanning
   const ocrCacheRef = useRef<Map<string, TextSummaryResult>>(new Map());
+  const localExtractRef = useRef<{ key: string; data: OnDeviceOcrResult } | null>(null);
   const stageTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const mountedRef = useRef(true);
+
+  const maxPages = engineMode === 'on-device' ? MAX_LOCAL_OCR_PAGES : MAX_CLOUD_OCR_PAGES;
 
   const clearStageTimers = useCallback(() => {
     for (let i = 0; i < stageTimersRef.current.length; i++) {
       clearTimeout(stageTimersRef.current[i]);
     }
     stageTimersRef.current = [];
+  }, []);
+
+  const invalidateBatchCaches = useCallback(() => {
+    ocrCacheRef.current.clear();
+    localExtractRef.current = null;
   }, []);
 
   React.useEffect(() => {
@@ -110,63 +145,113 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
     };
   }, [clearStageTimers]);
 
-  const remainingSlots = MAX_OCR_PAGES - pages.length;
+  const remainingSlots = Math.max(0, maxPages - pages.length);
   const canScan = pages.length > 0 && !scanning;
+  const hasRealUrisOnly = useMemo(
+    () => pages.length > 0 && pages.every((p) => Boolean(p.uri) && !p.isSample),
+    [pages]
+  );
+
+  const handleEngineSwitch = useCallback(
+    (next: OcrEngineMode) => {
+      if (next === 'on-device' && !localOcrAvailable) {
+        Alert.alert(
+          'Rebuild Required',
+          `On-device OCR (${localEngineLabel}) requires a fresh native build. Falling back to AI Vision for now.`
+        );
+        return;
+      }
+      if (next === 'cloud' && pages.length > MAX_CLOUD_OCR_PAGES) {
+        Alert.alert(
+          `AI Vision Limit (${MAX_CLOUD_OCR_PAGES} pages)`,
+          `Remove extra pages to use AI Vision, or keep all ${pages.length} pages with free On-Device OCR.`
+        );
+        return;
+      }
+      setEngineMode(next);
+    },
+    [localOcrAvailable, localEngineLabel, pages.length]
+  );
 
   const handlePick = useCallback(
     async (source: 'camera' | 'gallery') => {
       if (remainingSlots <= 0) {
-        Alert.alert('Page Limit Reached', `You can scan up to ${MAX_OCR_PAGES} pages at once.`);
+        Alert.alert('Page Limit Reached', `You can scan up to ${maxPages} pages in this mode.`);
         return;
       }
-      const outcome = await pickOcrImages(source, remainingSlots);
+      // Keep base64 when total pages stay within cloud fallback cap to save RAM on large batches
+      const includeBase64 = engineMode === 'cloud' || pages.length < MAX_CLOUD_OCR_PAGES;
+      const outcome = await pickOcrImages(source, remainingSlots, { includeBase64 });
       if (outcome.status === 'picked') {
-        ocrCacheRef.current.clear();
-        setPages((prev) => [...prev, ...outcome.images].slice(0, MAX_OCR_PAGES));
+        invalidateBatchCaches();
+        setPages((prev) => [...prev, ...outcome.images].slice(0, maxPages));
       } else if (outcome.status === 'unavailable') {
         Alert.alert('Native Picker Setup Needed', outcome.reason);
       }
     },
-    [remainingSlots]
+    [remainingSlots, maxPages, engineMode, pages.length, invalidateBatchCaches]
   );
 
   const handleAddSample = useCallback(() => {
     if (remainingSlots <= 0) {
-      Alert.alert('Page Limit Reached', `You can scan up to ${MAX_OCR_PAGES} pages at once.`);
+      Alert.alert('Page Limit Reached', `You can scan up to ${maxPages} pages in this mode.`);
       return;
     }
-    ocrCacheRef.current.clear();
+    invalidateBatchCaches();
     setPages((prev) => [...prev, createSampleOcrPage(prev.length + 1)]);
-  }, [remainingSlots]);
+  }, [remainingSlots, maxPages, invalidateBatchCaches]);
 
-  const handleRemovePage = useCallback((id: string) => {
-    ocrCacheRef.current.clear();
-    setPages((prev) => prev.filter((p) => p.id !== id));
-  }, []);
+  const handleRemovePage = useCallback(
+    (id: string) => {
+      invalidateBatchCaches();
+      setPages((prev) => prev.filter((p) => p.id !== id));
+    },
+    [invalidateBatchCaches]
+  );
 
   const handleClear = useCallback(() => {
-    ocrCacheRef.current.clear();
+    invalidateBatchCaches();
     setPages([]);
-  }, []);
+  }, [invalidateBatchCaches]);
 
-  const runOcr = useCallback(
-    async (styleOverride?: TextSummaryStyle, isModalSwitch = false) => {
-      if (pages.length === 0) return;
-      const styleToUse = styleOverride || stylePreset;
-      const cacheKey = `${styleToUse}:${language}:${pages.map((p) => p.id).join(',')}`;
-      const cached = ocrCacheRef.current.get(cacheKey);
-      if (cached) {
-        setStylePreset(styleToUse);
-        setResult(cached);
-        setSummaryVisible(true);
-        return;
+  const saveAndShowResult = useCallback(
+    async (
+      res: TextSummaryResult,
+      cacheKey: string,
+      styleToUse: TextSummaryStyle,
+      isModalSwitch: boolean
+    ) => {
+      if (!mountedRef.current) return;
+      if (ocrCacheRef.current.size >= MAX_OCR_CACHE_ENTRIES) {
+        ocrCacheRef.current.clear();
+      }
+      ocrCacheRef.current.set(cacheKey, res);
+      const { savedItem } = await upsertSavedSummary(
+        res,
+        isModalSwitch && activeSavedId ? activeSavedId : undefined
+      );
+      if (!mountedRef.current) return;
+      setActiveSavedId(savedItem.id);
+      setIsPinned(savedItem.pinned);
+      setStylePreset(styleToUse);
+      setResult(res);
+      setSummaryVisible(true);
+    },
+    [activeSavedId]
+  );
+
+  const runCloudOcr = useCallback(
+    async (styleToUse: TextSummaryStyle, isModalSwitch: boolean, cacheKey: string) => {
+      const cloudPages = pages.slice(0, MAX_CLOUD_OCR_PAGES);
+      const missingBase64 = cloudPages.some((p) => !p.base64);
+      if (missingBase64) {
+        throw new Error(
+          'Re-select up to 5 photos in AI Vision mode to upload them for cloud OCR.'
+        );
       }
 
-      clearStageTimers();
-      if (isModalSwitch) {
-        setReloadingStyle(true);
-      } else {
-        setScanning(true);
+      setScanModeActive('cloud');
+      if (!isModalSwitch) {
         setScanStage(1);
         stageTimersRef.current = [
           setTimeout(() => {
@@ -178,27 +263,135 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
         ];
       }
 
-      try {
-        const res = await aiApi.ocrSummarize({
-          images: pages.map((p) => ({ base64: p.base64, mimeType: p.mimeType })),
-          style: styleToUse,
-          language,
-        });
-        if (!mountedRef.current) return;
-        if (ocrCacheRef.current.size >= MAX_OCR_CACHE_ENTRIES) {
-          ocrCacheRef.current.clear();
-        }
-        ocrCacheRef.current.set(cacheKey, res);
-        const { savedItem } = await upsertSavedSummary(
-          res,
-          isModalSwitch && activeSavedId ? activeSavedId : undefined
-        );
-        if (!mountedRef.current) return;
-        setActiveSavedId(savedItem.id);
-        setIsPinned(savedItem.pinned);
+      const res = await aiApi.ocrSummarize({
+        images: cloudPages.map((p) => ({ base64: p.base64!, mimeType: p.mimeType })),
+        style: styleToUse,
+        language,
+      });
+      await saveAndShowResult(res, cacheKey, styleToUse, isModalSwitch);
+    },
+    [pages, language, saveAndShowResult]
+  );
+
+  const runOcr = useCallback(
+    async (
+      styleOverride?: TextSummaryStyle,
+      isModalSwitch = false,
+      forceMode?: OcrEngineMode
+    ) => {
+      if (pages.length === 0) return;
+      const styleToUse = styleOverride || stylePreset;
+      const effectiveMode: OcrEngineMode =
+        forceMode ?? (engineMode === 'on-device' && localOcrAvailable && hasRealUrisOnly ? 'on-device' : 'cloud');
+      const batchKey = `${language}:${pages.map((p) => p.id).join(',')}`;
+      const cacheKey = `${effectiveMode}:${styleToUse}:${batchKey}`;
+
+      const cached = ocrCacheRef.current.get(cacheKey);
+      if (cached) {
         setStylePreset(styleToUse);
-        setResult(res);
+        setResult(cached);
         setSummaryVisible(true);
+        return;
+      }
+
+      clearStageTimers();
+      setScanModeActive(effectiveMode);
+      if (isModalSwitch) {
+        setReloadingStyle(true);
+      } else {
+        setScanning(true);
+        setScanStage(1);
+      }
+
+      try {
+        if (effectiveMode === 'on-device') {
+          let extracted =
+            localExtractRef.current?.key === batchKey ? localExtractRef.current.data : null;
+
+          if (!extracted) {
+            setScanStage(2);
+            const uris = pages.map((p) => p.uri!).filter(Boolean);
+            const localRes = await extractTextOnDevice(uris, language);
+            if (!mountedRef.current) return;
+            if (!localRes) {
+              // Native module unexpectedly absent — fall back seamlessly to cloud OCR
+              await runCloudOcr(styleToUse, isModalSwitch, cacheKey);
+              return;
+            }
+            extracted = localRes;
+            localExtractRef.current = { key: batchKey, data: localRes };
+          }
+
+          const wordCount = countWords(extracted.text);
+          const canCloudFallback =
+            pages.length <= MAX_CLOUD_OCR_PAGES && pages.every((p) => Boolean(p.base64));
+
+          if (wordCount === 0) {
+            if (canCloudFallback) {
+              Alert.alert(
+                'No Clear Text Detected',
+                `${localEngineLabel} couldn’t read printed text from these image(s). Try Gemini Vision for handwriting or diagrams?`,
+                [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Use AI Vision',
+                    onPress: () => runOcr(styleToUse, isModalSwitch, 'cloud'),
+                  },
+                ]
+              );
+            } else {
+              Alert.alert(
+                'No Text Detected',
+                'Try sharper, brighter photos or switch to AI Vision (up to 5 pages).'
+              );
+            }
+            return;
+          }
+
+          if (wordCount < MIN_SUMMARY_WORDS) {
+            const buttons: Array<{ text: string; style?: 'cancel' | 'default'; onPress?: () => void }> = [
+              { text: 'Cancel', style: 'cancel' },
+              {
+                text: 'Edit Text',
+                onPress: () => {
+                  setEditorText(extracted!.text);
+                  setEditorVisible(true);
+                },
+              },
+            ];
+            if (canCloudFallback) {
+              buttons.push({
+                text: 'Use AI Vision',
+                onPress: () => runOcr(styleToUse, isModalSwitch, 'cloud'),
+              });
+            }
+            Alert.alert(
+              `Found ${wordCount} Words`,
+              `On-device OCR extracted ${wordCount} words (${MIN_SUMMARY_WORDS} min for AI Digest). Edit/add notes or use AI Vision for direct image summary.`,
+              buttons
+            );
+            return;
+          }
+
+          setScanStage(3);
+          const summaryRes = await aiApi.summarizeText({
+            text: extracted.text,
+            style: styleToUse,
+          });
+          if (!mountedRef.current) return;
+
+          const merged: TextSummaryResult = {
+            ...summaryRes,
+            sourceType: 'ocr',
+            extractedText: extracted.text,
+            confidence: extracted.confidence,
+            pageCount: pages.length,
+            provider: `${summaryRes.provider} + ${localEngineLabel}`,
+          };
+          await saveAndShowResult(merged, cacheKey, styleToUse, isModalSwitch);
+        } else {
+          await runCloudOcr(styleToUse, isModalSwitch, cacheKey);
+        }
       } catch (err: any) {
         if (mountedRef.current) {
           Alert.alert(
@@ -214,8 +407,58 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
         }
       }
     },
-    [pages, stylePreset, language, activeSavedId, clearStageTimers]
+    [
+      pages,
+      stylePreset,
+      engineMode,
+      localOcrAvailable,
+      hasRealUrisOnly,
+      language,
+      localEngineLabel,
+      clearStageTimers,
+      saveAndShowResult,
+      runCloudOcr,
+    ]
   );
+
+  const handleEditExtractedText = useCallback((text: string) => {
+    setSummaryVisible(false);
+    setEditorText(text);
+    setEditorVisible(true);
+  }, []);
+
+  const handleSummarizeEditedText = useCallback(async () => {
+    const trimmed = editorText.trim();
+    if (!trimmed) return;
+    setEditorSubmitting(true);
+    try {
+      const summaryRes = await aiApi.summarizeText({
+        text: trimmed,
+        style: stylePreset,
+      });
+      if (!mountedRef.current) return;
+      const merged: TextSummaryResult = {
+        ...summaryRes,
+        sourceType: 'ocr',
+        extractedText: trimmed,
+        confidence: localExtractRef.current?.data.confidence ?? result?.confidence,
+        pageCount: pages.length || result?.pageCount || 1,
+      };
+      const { savedItem } = await upsertSavedSummary(merged);
+      if (!mountedRef.current) return;
+      setEditorVisible(false);
+      setActiveSavedId(savedItem.id);
+      setIsPinned(savedItem.pinned);
+      setResult(merged);
+      setSummaryVisible(true);
+    } catch (err: any) {
+      if (mountedRef.current) {
+        Alert.alert('Summarize Failed', err?.message || 'Could not summarize edited OCR text.');
+      }
+    } finally {
+      if (mountedRef.current) setEditorSubmitting(false);
+    }
+  }, [editorText, stylePreset, pages.length, result?.confidence, result?.pageCount]);
 
   const handleTogglePin = useCallback(async () => {
     if (!activeSavedId) return;
@@ -242,9 +485,20 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
 
   const stageLabel = useMemo(() => {
     if (scanStage === 1) return 'Preparing images…';
-    if (scanStage === 2) return 'Extracting text (OCR)…';
+    if (scanStage === 2) {
+      return scanModeActive === 'on-device'
+        ? `Reading locally with ${localEngineLabel}…`
+        : 'Extracting text with Gemini Vision…';
+    }
     return `Building ${SUMMARY_STYLE_OPTIONS.find((s) => s.id === stylePreset)?.label || 'TL;DR'} summary…`;
-  }, [scanStage, stylePreset]);
+  }, [scanStage, scanModeActive, localEngineLabel, stylePreset]);
+
+  const headerSubtitle = useMemo(() => {
+    if (scanning) {
+      return scanModeActive === 'on-device' ? localEngineLabel : 'Gemini Vision';
+    }
+    return `${pages.length} / ${maxPages} pages · ${engineMode === 'on-device' ? localEngineLabel : 'Cloud'}`;
+  }, [scanning, scanModeActive, localEngineLabel, pages.length, maxPages, engineMode]);
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -277,9 +531,7 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
 
         <View style={styles.headerCenter}>
           <Text style={styles.headerTitle}>Photo &amp; OCR</Text>
-          <Text style={styles.headerSub}>
-            {scanning ? 'Gemini Vision' : `${pages.length} / ${MAX_OCR_PAGES} pages`}
-          </Text>
+          <Text style={styles.headerSub}>{headerSubtitle}</Text>
         </View>
 
         <TouchableOpacity
@@ -304,8 +556,14 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
           <View style={[styles.stageCard, { backgroundColor: colors.card, borderColor: colors.border }]}>
             {[
               { step: 1, label: 'Preparing images' },
-              { step: 2, label: 'Extracting text (OCR)' },
-              { step: 3, label: 'Building summary' },
+              {
+                step: 2,
+                label:
+                  scanModeActive === 'on-device'
+                    ? `On-device OCR (${localEngineLabel})`
+                    : 'Gemini Vision OCR',
+              },
+              { step: 3, label: 'Building AI summary' },
             ].map((row) => {
               const done = scanStage > row.step;
               const active = scanStage === row.step;
@@ -337,6 +595,53 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}>
+            {/* Engine Switcher: Free On-Device OCR vs Gemini Vision Fallback */}
+            <View
+              style={[
+                styles.engineBar,
+                { backgroundColor: colors.card, borderColor: colors.border },
+              ]}>
+              <TouchableOpacity
+                testID="ocr-engine-local-btn"
+                activeOpacity={0.85}
+                onPress={() => handleEngineSwitch('on-device')}
+                style={[
+                  styles.engineOption,
+                  engineMode === 'on-device' && { backgroundColor: emeraldSoft, borderColor: colors.success },
+                ]}>
+                <Text
+                  style={[
+                    styles.engineTitle,
+                    { color: engineMode === 'on-device' ? colors.success : colors.textSecondary },
+                  ]}>
+                  On-Device · Free
+                </Text>
+                <Text style={[styles.engineSub, { color: colors.textMuted }]}>
+                  {localOcrAvailable ? `${localEngineLabel} · up to ${MAX_LOCAL_OCR_PAGES}p` : 'Rebuild needed'}
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                testID="ocr-engine-cloud-btn"
+                activeOpacity={0.85}
+                onPress={() => handleEngineSwitch('cloud')}
+                style={[
+                  styles.engineOption,
+                  engineMode === 'cloud' && { backgroundColor: brandSoft, borderColor: brand },
+                ]}>
+                <Text
+                  style={[
+                    styles.engineTitle,
+                    { color: engineMode === 'cloud' ? brand : colors.textSecondary },
+                  ]}>
+                  AI Vision
+                </Text>
+                <Text style={[styles.engineSub, { color: colors.textMuted }]}>
+                  Handwriting · up to {MAX_CLOUD_OCR_PAGES}p
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             {/* Capture / Gallery Actions */}
             <View style={styles.captureGrid}>
               <TouchableOpacity
@@ -368,7 +673,7 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
             <View style={styles.sectionBlock}>
               <View style={styles.sectionHeader}>
                 <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-                  Selected Pages ({pages.length}/{MAX_OCR_PAGES})
+                  Selected Pages ({pages.length}/{maxPages})
                 </Text>
                 <TouchableOpacity
                   testID="ocr-add-sample-btn"
@@ -388,9 +693,9 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
                     No pages queued yet
                   </Text>
                   <Text style={[styles.emptyQueueSub, { color: colors.textSecondary }]}>
-                    Capture or choose up to {MAX_OCR_PAGES} photos, or tap{' '}
-                    <Text style={{ color: brand, fontFamily: FontFamily.bold }}>+ Try Sample Page</Text>{' '}
-                    to preview the OCR flow.
+                    {engineMode === 'on-device'
+                      ? `Extract text locally with ${localEngineLabel} (free & offline, up to ${maxPages} pages), then send only the text to AI.`
+                      : `Send up to ${maxPages} photos directly to Gemini Vision for handwriting or complex tables.`}
                   </Text>
                 </View>
               ) : (
@@ -422,7 +727,10 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
                     <TouchableOpacity
                       key={lang}
                       activeOpacity={0.8}
-                      onPress={() => setLanguage(lang)}
+                      onPress={() => {
+                        localExtractRef.current = null;
+                        setLanguage(lang);
+                      }}
                       style={[
                         styles.langChip,
                         {
@@ -503,11 +811,23 @@ export const OcrScannerScreen: React.FC<Props> = ({ navigation }) => {
         isPinned={isPinned}
         onTogglePin={activeSavedId ? handleTogglePin : undefined}
         onDelete={activeSavedId ? handleDelete : undefined}
+        onEditExtractedText={handleEditExtractedText}
         onChangeStyle={(nextStyle) => {
           if (nextStyle === stylePreset) return;
           runOcr(nextStyle, true);
         }}
         onClose={() => setSummaryVisible(false)}
+      />
+
+      <TextEditorModal
+        visible={editorVisible}
+        value={editorText}
+        onChangeText={setEditorText}
+        stylePreset={stylePreset}
+        onChangeStyle={setStylePreset}
+        submitting={editorSubmitting}
+        onSummarize={handleSummarizeEditedText}
+        onClose={() => setEditorVisible(false)}
       />
     </View>
   );
@@ -583,7 +903,32 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingTop: 16,
     paddingBottom: 12,
-    gap: 18,
+    gap: 16,
+  },
+  engineBar: {
+    flexDirection: 'row',
+    borderRadius: 16,
+    borderWidth: 1,
+    padding: 4,
+    gap: 6,
+  },
+  engineOption: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: 'transparent',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    alignItems: 'center',
+  },
+  engineTitle: {
+    fontFamily: FontFamily.extraBold,
+    fontSize: 12.5,
+  },
+  engineSub: {
+    fontFamily: FontFamily.medium,
+    fontSize: 10.5,
+    marginTop: 1,
   },
   captureGrid: {
     flexDirection: 'row',

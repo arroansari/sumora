@@ -14,6 +14,8 @@
 		339B81227A6846D091DC3724 /* PlusJakartaSans-Regular.ttf in Resources */ = {isa = PBXBuildFile; fileRef = EF4BBBED89864789B3575024 /* PlusJakartaSans-Regular.ttf */; };
 		761780ED2CA45674006654EE /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EC2CA45674006654EE /* AppDelegate.swift */; };
 		761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 761780EE2CA45674006654EF /* SceneDelegate.swift */; };
+		A1B2C3D42E500001006654EE /* SumoraOcrModule.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42E500002006654EE /* SumoraOcrModule.swift */; };
+		A1B2C3D42E500003006654EE /* SumoraOcrModule.m in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42E500004006654EE /* SumoraOcrModule.m */; };
 		81AB9BB82411601600AC10FF /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */; };
 		A5BC17AE984346F29582A906 /* PlusJakartaSans-ExtraBold.ttf in Resources */ = {isa = PBXBuildFile; fileRef = FEFF7F277A7C4C5B9D7607F1 /* PlusJakartaSans-ExtraBold.ttf */; };
 		A99818B28B70C190FF7510AB /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */; };
@@ -34,6 +36,9 @@
 		5DCACB8F33CDC322A6C60F78 /* libPods-SumoraMobile.a */ = {isa = PBXFileReference; explicitFileType = archive.ar; includeInIndex = 0; path = "libPods-SumoraMobile.a"; sourceTree = BUILT_PRODUCTS_DIR; };
 		761780EC2CA45674006654EE /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = SumoraMobile/AppDelegate.swift; sourceTree = "<group>"; };
 		761780EE2CA45674006654EF /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneDelegate.swift; path = SumoraMobile/SceneDelegate.swift; sourceTree = "<group>"; };
+		A1B2C3D42E500002006654EE /* SumoraOcrModule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SumoraOcrModule.swift; path = SumoraMobile/SumoraOcrModule.swift; sourceTree = "<group>"; };
+		A1B2C3D42E500004006654EE /* SumoraOcrModule.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; name = SumoraOcrModule.m; path = SumoraMobile/SumoraOcrModule.m; sourceTree = "<group>"; };
+		A1B2C3D42E500005006654EE /* SumoraMobile-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "SumoraMobile-Bridging-Header.h"; path = "SumoraMobile/SumoraMobile-Bridging-Header.h"; sourceTree = "<group>"; };
 		81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = file.storyboard; name = LaunchScreen.storyboard; path = SumoraMobile/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		CE1E5098743443F7871A38A1 /* PlusJakartaSans-SemiBold.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "PlusJakartaSans-SemiBold.ttf"; path = "../src/assets/fonts/PlusJakartaSans-SemiBold.ttf"; sourceTree = "<group>"; };
 		D0C4001F4F0549D19E3D10BF /* PlusJakartaSans-Medium.ttf */ = {isa = PBXFileReference; explicitFileType = undefined; fileEncoding = undefined; includeInIndex = 0; lastKnownFileType = unknown; name = "PlusJakartaSans-Medium.ttf"; path = "../src/assets/fonts/PlusJakartaSans-Medium.ttf"; sourceTree = "<group>"; };
@@ -61,6 +66,9 @@
 				13B07FB51A68108700A75B9A /* Images.xcassets */,
 				761780EC2CA45674006654EE /* AppDelegate.swift */,
 				761780EE2CA45674006654EF /* SceneDelegate.swift */,
+				A1B2C3D42E500002006654EE /* SumoraOcrModule.swift */,
+				A1B2C3D42E500004006654EE /* SumoraOcrModule.m */,
+				A1B2C3D42E500005006654EE /* SumoraMobile-Bridging-Header.h */,
 				13B07FB61A68108700A75B9A /* Info.plist */,
 				81AB9BB72411601600AC10FF /* LaunchScreen.storyboard */,
 				13B07FB81A68108700A75B9A /* PrivacyInfo.xcprivacy */,
@@ -288,6 +296,8 @@
 			files = (
 				761780ED2CA45674006654EE /* AppDelegate.swift in Sources */,
 				761780EF2CA45674006654EF /* SceneDelegate.swift in Sources */,
+				A1B2C3D42E500001006654EE /* SumoraOcrModule.swift in Sources */,
+				A1B2C3D42E500003006654EE /* SumoraOcrModule.m in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -318,6 +328,7 @@
 				PRODUCT_NAME = SumoraMobile;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_OBJC_BRIDGING_HEADER = "SumoraMobile/SumoraMobile-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";
@@ -346,6 +357,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "org.reactjs.native.example.$(PRODUCT_NAME:rfc1034identifier)";
 				PRODUCT_NAME = SumoraMobile;
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_OBJC_BRIDGING_HEADER = "SumoraMobile/SumoraMobile-Bridging-Header.h";
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
 				VERSIONING_SYSTEM = "apple-generic";

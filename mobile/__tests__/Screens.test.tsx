@@ -267,6 +267,10 @@ describe('React Native Screens', () => {
       tree = ReactTestRenderer.create(wrap(<OcrScannerScreen navigation={mockNav} route={{} as any} />));
     });
 
+    const initialTexts = tree.root.findAllByType('Text').map((n: any) => n.props.children);
+    expect(initialTexts).toContain('On-Device · Free');
+    expect(initialTexts).toContain('AI Vision');
+
     const addSampleBtn = tree.root.findAll(
       (n: any) => n.props?.testID === 'ocr-add-sample-btn' && typeof n.props?.onPress === 'function'
     )[0];
@@ -282,6 +286,29 @@ describe('React Native Screens', () => {
     await ReactTestRenderer.act(async () => {
       tree.unmount();
     });
+  });
+
+  test('onDeviceOcr wrapper invokes SumoraOcrModule when linked', async () => {
+    const { NativeModules } = require('react-native');
+    const originalMod = NativeModules.SumoraOcrModule;
+    const mockRecognize = jest.fn(() =>
+      Promise.resolve({
+        text: 'Hello from Vision OCR',
+        pageTexts: ['Hello from Vision OCR'],
+        confidence: 'high',
+        engine: 'apple-vision',
+        usedLanguage: 'Auto',
+      })
+    );
+    NativeModules.SumoraOcrModule = { recognizeText: mockRecognize };
+
+    const { isOnDeviceOcrAvailable, extractTextOnDevice } = require('../src/screens/entry/onDeviceOcr');
+    expect(isOnDeviceOcrAvailable()).toBe(true);
+    const out = await extractTextOnDevice(['file:///tmp/page1.jpg'], 'Auto');
+    expect(mockRecognize).toHaveBeenCalledWith(['file:///tmp/page1.jpg'], 'Auto');
+    expect(out?.text).toBe('Hello from Vision OCR');
+
+    NativeModules.SumoraOcrModule = originalMod;
   });
 
   test('DocumentScannerScreen loads sample document and enables Summarize CTA', async () => {
